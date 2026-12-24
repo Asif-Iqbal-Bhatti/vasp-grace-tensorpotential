@@ -31,7 +31,7 @@ You need Python 3.11 or newer. A GPU helps but is not required. The model downlo
 Take your usual `POSCAR` and write this `INCAR`:
 
 ```
-GRACE_MODEL = GRACE-2L-OAM
+GRACE_MODEL = GRACE-2L-OMAT
 IBRION = 2
 ISIF   = 3
 NSW    = 200
