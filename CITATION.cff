@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: If you use this software, please cite it as below.
 type: software
 title: "vasp-grace: run VASP inputs on GRACE machine-learning potentials"
-version: 2.2.0
+version: 2.3.0
 license: MIT
 repository-code: https://github.com/Asif-Iqbal-Bhatti/vasp-grace-tensorpotential
 url: https://asif-iqbal-bhatti.github.io/vasp-grace-tensorpotential/

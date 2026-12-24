@@ -76,10 +76,13 @@ def have_phonopy():
     return importlib.util.find_spec("phonopy") is not None
 
 
-def phonopy_phonons(atoms, calc, supercell=(3, 3, 3), delta=0.01, save="phonopy_params.yaml"):
+def phonopy_phonons(atoms, calc, supercell=(3, 3, 3), delta=0.01, save="phonopy_params.yaml",
+                    space_group=True):
     """
     Space-group-symmetrized force constants for `atoms` (the primitive cell)
     with forces from `calc`. Writes phonopy_params.yaml for reuse in phonopy.
+    space_group=False skips the last symmetrization: much faster for large supercells
+    and enough for thermodynamics, but not for exact degeneracies.
     """
     from ase import Atoms
     from phonopy import Phonopy
@@ -99,7 +102,8 @@ def phonopy_phonons(atoms, calc, supercell=(3, 3, 3), delta=0.01, save="phonopy_
     phonon.forces = np.array(forces)
     phonon.produce_force_constants()
     phonon.symmetrize_force_constants(show_drift=False)
-    phonon.symmetrize_force_constants_by_space_group(show_drift=False)
+    if space_group:
+        phonon.symmetrize_force_constants_by_space_group(show_drift=False)
     if save:
         phonon.save(save)
     return PhonopyPhonons(phonon)

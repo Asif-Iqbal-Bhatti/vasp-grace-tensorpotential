@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vasp-grace"
-version = "2.2.0"
+version = "2.3.0"
 description = "GRACE Machine Learning Potentials as a drop-in VASP replacement"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -57,12 +57,14 @@ grace-kappa            = "vasp_grace.thermal_conductivity:main"
 grace-neb              = "vasp_grace.neb:main"
 grace-diffusion        = "vasp_grace.diffusion:main"
 grace-check            = "vasp_grace.check:main"
+grace-qha              = "vasp_grace.qha:main"
 grace-topology         = "vasp_grace.condmat.topology:main"
 grace-topo-phonons     = "vasp_grace.condmat.topological_phonons:main"
 grace-phonon-berry     = "vasp_grace.condmat.phonon_berry:main"
 grace-moire            = "vasp_grace.condmat.moire:main"
 grace-symmetry         = "vasp_grace.condmat.symmetry_stability:main"
 grace-chiral-phonons   = "vasp_grace.condmat.chiral_phonons:main"
+grace-light            = "vasp_grace.condmat.light:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

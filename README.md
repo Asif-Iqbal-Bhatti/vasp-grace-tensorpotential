@@ -9,7 +9,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.11%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.2.0-blue)](pyproject.toml)
+[![Version](https://img.shields.io/badge/version-2.3.0-blue)](pyproject.toml)
 [![Website](https://img.shields.io/badge/docs-website-0b7285)](https://asif-iqbal-bhatti.github.io/vasp-grace-tensorpotential/)
 
 **Run your VASP inputs on a GRACE machine-learning potential, then study defects, ion transport and topological phonons with the same model.**
@@ -32,11 +32,13 @@ vasp-grace reads `POSCAR` and `INCAR`, computes energies, forces and stresses wi
 | Compute a migration barrier with climbing-image NEB | `grace-neb` | [Barriers and diffusion](#barriers-and-diffusion) |
 | Get diffusion coefficients, ionic conductivity and an activation energy from MD, with error bars | `grace-diffusion` | [Barriers and diffusion](#barriers-and-diffusion) |
 | Find single ion hops and the hop network in MD | `grace-lihopping` | `--help` |
+| Get thermal expansion, heat capacity and bulk modulus versus temperature, or the temperature where one phase replaces another | `grace-qha` | [Heat and phase stability](#heat-and-phase-stability) |
 | Compute lattice thermal conductivity | `grace-kappa` | `--help` |
 | Know whether a crystal can be a band insulator, and whether that survives soft phonons and temperature | `grace-symmetry` | [Symmetry and chirality](#band-insulator-verdict-and-chirality) |
 | Find phonon Weyl points and their topological charges | `grace-topo-phonons` | [Phonon Weyl points](#phonon-weyl-points) |
 | Compute phonon Zak phases and Berry curvature | `grace-phonon-berry` | [Phonon Weyl points](#phonon-weyl-points) |
 | Find circular (chiral) phonons and their handedness | `grace-chiral-phonons` | [Chiral phonons](#chiral-phonons) |
+| Predict what a laser pulse does to a crystal: new structure, new symmetry, light-induced chirality | `grace-light` | [Light-driven structures](#light-driven-structures) |
 | Follow phonon nodes and their charges with temperature | `grace-topo-phonons --temperature` | [Phonon nodes versus temperature](#phonon-nodes-versus-temperature) |
 | Follow phonon nodes under pressure or strain, or check them across GRACE models | `grace-topo-phonons --pressure`, `--strain`, `--committee` | [Pressure, strain, models](#phonon-nodes-under-pressure-strain-and-across-models) |
 | Fingerprint a structure without using symmetry (grain boundaries, amorphous regions) | `grace-topology` | `--help` |
@@ -116,7 +118,8 @@ POSCAR + INCAR ──► vasp-grace ──► OUTCAR · CONTCAR · XDATCAR · EL
  check             neb                     grace-topo-phonons  Weyl points, charges
  active-learning   diffusion               grace-phonon-berry  Zak phase, curvature
  mc                lihopping               grace-chiral-phonons  angular momentum
- dislocation       kappa                   grace-topology      persistent homology
+ dislocation       kappa                   grace-light         structure under a laser pulse
+                   qha                     grace-topology      persistent homology
                                            grace-moire         twisted bilayers
 ```
 
@@ -259,6 +262,31 @@ This gives the tracer diffusion coefficient, the ionic conductivity from the col
 
 ---
 
+## Heat and phase stability
+
+```bash
+grace-qha --poscar POSCAR --supercell 4 4 4                          # thermal expansion, Cp, B(T)
+grace-qha --poscar POSCAR_alpha --compare POSCAR_beta --supercell 4 4 4 --tmax 600
+```
+
+`grace-qha` computes phonons at nine volumes and minimises the free energy at every temperature (quasi-harmonic approximation, zero-point motion included). With `--compare` it gives the free-energy difference of two phases, the transition temperature, and how far an error of 5 meV/atom would move it. `--pressure` works for both.
+
+Tin changes from the grey (α) to the white (β) phase at 286 K. `GRACE-2L-OAM`, without any fitting to tin, gives 378 K, in about a minute on a laptop GPU.
+
+<img src="docs/assets/qha_tin.png" alt="Thermal expansion and heat capacity of alpha tin, and the free energy of beta tin relative to alpha tin" width="780">
+
+<details>
+<summary>Checks and limits</summary>
+
+- **Checks:** thermal expansion, bulk modulus and Cp agree with phonopy's own quasi-harmonic code; S = −dG/dT, V = dG/dP and B = −V dP/dV hold numerically.
+- **Accuracy** follows the training functional: at 300 K the volume expansion is 79 × 10⁻⁶/K for Al and 41 × 10⁻⁶/K for MgO, above the measured values (about 69 and 31).
+- **Imaginary phonons** at the relaxed volume are refused: such a phase has no harmonic free energy. Volumes where they appear are left out and counted.
+- **Limits:** phonons change with volume only, so strongly anharmonic crystals and temperatures near melting are out of reach. There is no electronic free energy.
+
+</details>
+
+---
+
 ## Dislocations
 
 ```bash
@@ -360,6 +388,28 @@ For α-quartz with `GRACE-2L-OAM`, the mode at 3.0 THz and q = (0, 0, 0.275) has
 
 </details>
 
+### Light-driven structures
+
+```bash
+grace-light --poscar POSCAR                                          # pump every infrared mode
+grace-light --poscar POSCAR --pol 1 0 0 --charges P=5 B=3 O=-2       # fixed polarization
+```
+
+A terahertz or mid-infrared pulse shakes one phonon. Because the crystal is anharmonic, the atoms then sit at displaced positions as long as the phonon oscillates, and the crystal can take a structure it does not have at rest. In 2025 an experiment made BPO₄, which is not chiral, left- or right-handed this way (Zeng et al.). `grace-light` predicts this for any crystal: which laser frequency to use, how far the atoms move for a given absorbed energy, the new space group, whether the crystal turns chiral, and a `POSCAR` of each driven structure to check with DFT.
+
+For BPO₄, `GRACE-2L-OAM` finds that all four doubly degenerate infrared modes make the crystal chiral, most strongly at 26 THz. It also predicts a stronger effect in ZnGeP₂: 1.4 mÅ of handed displacement at 5.5 THz, against 0.5 mÅ in BPO₄ for the same absorbed energy (0.1 meV/Å³). A second model, `GRACE-2L-OMAT-large-ft-AM-fp64`, gives 1.2 and 0.5 mÅ. The ZnGeP₂ result is a prediction that has not been checked with DFT.
+
+<details>
+<summary>Method, checks and limits</summary>
+
+- **Method:** three force calls per pumped mode give its cubic coupling to all other modes. Only the primitive cell is needed, so a small crystal takes seconds. The absorbed energy fixes the amplitude, so no Born charges are needed.
+- **Handedness** is the part of the displacement that changes sign under every mirror and rotoinversion of the crystal. Crystals with inversion symmetry cannot get one, and neither can zinc blende.
+- **Against molecular dynamics:** in a model crystal with one phonon set in motion, the time-averaged handed displacement agrees with the prediction within 0.1 %.
+- **Against DFT:** for BPO₄, the largest coupling of each of the four pumped modes agrees with the values of Zhu et al. within 8 %, with no fine-tuning. The polarization angle within each pair and the sign of each mode were fitted, since they are conventions the comparison needs. Some smaller couplings are off by up to a factor of two or three.
+- **Limits:** fixed cell, cubic coupling only, one mode pumped on resonance, no electronic excitation. How well light couples to a mode needs Born charges from DFT. The tool warns about soft modes, strong higher-order terms and too large amplitudes.
+
+</details>
+
 ### Phonon nodes versus temperature
 
 ```bash
@@ -452,6 +502,7 @@ vasp-grace-tensorpotential/
 │   ├── neb.py                  grace-neb
 │   ├── diffusion.py            grace-diffusion
 │   ├── lihopping.py            grace-lihopping
+│   ├── qha.py                  grace-qha
 │   ├── thermal_conductivity.py grace-kappa
 │   └── condmat/
 │       ├── symmetry_stability.py   grace-symmetry
@@ -460,6 +511,7 @@ vasp-grace-tensorpotential/
 │       ├── topological_phonons.py  grace-topo-phonons
 │       ├── phonon_berry.py         grace-phonon-berry
 │       ├── chiral_phonons.py       grace-chiral-phonons
+│       ├── light.py                grace-light
 │       ├── phonon_tools.py         eigen-solver, Chern numbers, node search, phonopy backend
 │       ├── topology.py             grace-topology
 │       └── moire.py                grace-moire
@@ -488,7 +540,7 @@ The suite checks every module's syntax and `--help`, runs the structure-only too
   title  = {{vasp-grace-tensorpotential}: A Python toolkit interfacing GRACE machine learning interatomic potentials with VASP workflows for solid-state dynamics, defect analysis, and topological phonon characterisation},
   year   = {2026},
   url    = {https://github.com/Asif-Iqbal-Bhatti/vasp-grace-tensorpotential},
-  note   = {Version 2.2.0}
+  note   = {Version 2.3.0}
 }
 ```
 
@@ -504,6 +556,10 @@ The suite checks every module's syntax and `--help`, runs the structure-only too
 - Müller-Plathe, F. A simple nonequilibrium molecular dynamics method for calculating the thermal conductivity. *J. Chem. Phys.* **106**, 6082 (1997). https://doi.org/10.1063/1.473271 (`grace-kappa`)
 - Henkelman, G., Uberuaga, B. P. & Jónsson, H. A climbing image nudged elastic band method for finding saddle points and minimum energy paths. *J. Chem. Phys.* **113**, 9901 (2000). https://doi.org/10.1063/1.1329672 (`grace-neb`)
 - Zhang, L. & Niu, Q. Angular momentum of phonons and the Einstein–de Haas effect. *Phys. Rev. Lett.* **112**, 085503 (2014). https://doi.org/10.1103/PhysRevLett.112.085503 (`grace-chiral-phonons`)
+- Först, M. et al. Nonlinear phononics as an ultrafast route to lattice control. *Nat. Phys.* **7**, 854–856 (2011). https://doi.org/10.1038/nphys2055 (`grace-light`)
+- Romao, C. P. & Juraschek, D. M. Phonon-induced geometric chirality. *ACS Nano* **18**, 29550–29557 (2024). https://doi.org/10.1021/acsnano.4c05978 (`grace-light`)
+- Zeng, Z. et al. Photo-induced chirality in a nonchiral crystal. *Science* **387**, 431–436 (2025). https://doi.org/10.1126/science.adr4713 (`grace-light`)
+- Zhu et al. (2026), arXiv:2606.31356 (BPO₄ couplings used to check `grace-light`)
 
 </details>
 

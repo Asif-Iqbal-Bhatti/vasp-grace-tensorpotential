@@ -329,7 +329,7 @@ for script in all_scripts:
 section("7. CLI validation  (--help for all GRACE modules)")
 
 for script in ["active_learning.py", "montecarlo.py", "thermal_conductivity.py",
-               "neb.py", "diffusion.py", "check.py", "condmat/chiral_phonons.py",
+               "neb.py", "diffusion.py", "check.py", "qha.py", "condmat/chiral_phonons.py", "condmat/light.py",
                "condmat/topological_phonons.py", "condmat/phonon_berry.py"]:
     path = os.path.join(SCRIPT_DIR, script)
     rc, out = run([PYTHON, path, "--help"])
@@ -1052,6 +1052,161 @@ if HAS_TP:
     record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-600:])
 else:
     record(name, "skip", "tensorpotential not installed")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 13. Heat and light
+# ──────────────────────────────────────────────────────────────────────────────
+
+section("13. grace-qha, grace-light")
+
+light_check = textwrap.dedent("""
+    import numpy as np, warnings; warnings.filterwarnings("ignore")
+    from ase.calculators.calculator import Calculator, all_changes
+    from ase.neighborlist import neighbor_list
+    from ase.spacegroup import crystal
+    from ase.md.verlet import VelocityVerlet
+    from ase import units
+    from vasp_grace.condmat.light import GammaModes, primitive, respond, handed_part, largest, symmetry_after, directions
+
+    class Springs(Calculator):
+        # bonds with a cubic term, all at rest in the given structure
+        implemented_properties = ["energy", "forces"]
+        def __init__(self, atoms, cutoff):
+            super().__init__()
+            self.i, self.j, self.D, self.d = neighbor_list("ijDd", atoms, cutoff)
+            self.r0 = atoms.positions.copy()
+            z = atoms.numbers[self.i] * atoms.numbers[self.j]
+            self.k = np.where(self.d < 2.6, 6.0 + 0.01 * (z % 97), 0.6)
+            self.c = -2.0 * self.k
+        def calculate(self, atoms=None, properties=None, system_changes=all_changes):
+            super().calculate(atoms, properties, system_changes)
+            u = atoms.positions - self.r0
+            v = self.D + u[self.j] - u[self.i]
+            r = np.linalg.norm(v, axis=1); x = r - self.d
+            f = ((self.k * x + 0.5 * self.c * x**2) / r)[:, None] * v
+            F = np.zeros_like(u); np.add.at(F, self.i, f)      # every bond is listed twice
+            self.results = {"energy": 0.5 * (0.5 * self.k * x**2 + self.c * x**3 / 6).sum(), "forces": F}
+
+    def model(*args, cutoff=4.2, **kw):
+        a = primitive(crystal(*args, **kw)); return a, GammaModes(a, Springs(a, cutoff))
+
+    abc = lambda a, c: [a, a, c, 90, 90, 90]
+    a, m = model(["Zn", "Ge", "P"], [(0, 0, 0), (0, 0, .5), (.2582, .25, .125)], spacegroup=122, cellpar=abc(5.466, 10.722))
+    print("chalcopyrite", m.thz.round(2)); assert m.thz[0] > 1
+    # chalcopyrite at the zone centre: 3 B2 + 6 E infrared modes besides the acoustic ones
+    assert sorted(len(s) for s, ir in zip(m.sets, m.infrared) if ir) == [1] * 3 + [2] * 6
+    res = respond(m, 2e-6)
+    assert all(r["turns_chiral"] == (r["degeneracy"] == 2) for r in res)
+    # the best direction is a two-fold axis, which leaves point group 222
+    print([r["spacegroup"] for r in res])
+    assert all(r["spacegroup"] == ("I2_12_12_1 (24)" if r["degeneracy"] == 2 else "I-42d (122)") for r in res)
+
+    # the prediction against molecular dynamics: shake one mode, average the positions
+    r = max((x for x in res if x["degeneracy"] == 2), key=lambda x: x["handed"])
+    e = m.vecs[:, r["set"]] @ r["direction"]
+    w = np.sqrt(np.mean(m.w2[r["set"]])); energy = 2e-6 * a.get_volume()
+    b = a.copy(); b.calc = Springs(a, 4.2)
+    b.set_velocities((e / m.root_m * np.sqrt(2 * energy)).reshape(-1, 3))      # all energy kinetic
+    md = VelocityVerlet(b, timestep=1.5 * units.fs); mean, n = 0, 40000
+    for _ in range(n): md.run(1); mean = mean + (b.positions - a.positions) / n
+    h_md, h = (handed_part(x.ravel(), m.ops) for x in (mean, r["u"]))
+    print("handed shift: MD", largest(h_md), "predicted", largest(h), "error", largest(h_md - h) / largest(h))
+    assert largest(h_md - h) < 0.05 * largest(h)
+
+    # the mirror-related pump gives exactly the mirror image
+    S4 = next(D for R, D in m.ops if np.linalg.det(R) < 0)
+    T = m.coupling_tensor(r["set"]); V = m.vecs[:, r["set"]]
+    c2 = V.T @ S4 @ e
+    u2 = m.displacement(np.einsum("a,b,abk->k", c2, c2, T), w**2, energy).ravel()
+    assert np.allclose(handed_part(u2, m.ops), -h, atol=1e-3 * largest(h)) and symmetry_after(a, u2)[1]
+
+    # zinc blende and rutile (inversion) cannot get a handed shift, along any direction
+    for name, args, kw in (("ZnS", (["Zn", "S"], [(0, 0, 0), (.25, .25, .25)]), dict(spacegroup=216, cellpar=[5.41] * 3 + [90] * 3)),
+                           ("rutile", (["Ti", "O"], [(0, 0, 0), (.305, .305, 0)]), dict(spacegroup=136, cellpar=abc(4.594, 2.959)))):
+        a, m = model(*args, **kw); res = respond(m, 2e-6)
+        worst = max(largest(handed_part(m.displacement(np.einsum("a,b,abk->k", c, c, m.coupling_tensor(s)), 1., 1e-3).ravel(), m.ops))
+                    for s, ir in zip(m.sets, m.infrared) if ir for c in directions(len(s), 6))
+        print(name, m.thz.round(1), [x["spacegroup"] for x in res], worst); assert res and worst < 1e-9 and m.thz[0] > 1
+        if name == "ZnS": assert res[0]["spacegroup"] == "R3m (160)"      # along [111]
+        if name == "rutile": assert not any(x["chiral"] for x in res)
+    print("OK")
+""")
+qha_check = textwrap.dedent("""
+    import numpy as np, warnings; warnings.filterwarnings("ignore")
+    from ase.build import bulk
+    from ase.calculators.emt import EMT
+    from ase import units
+    from phonopy import PhonopyQHA
+    import vasp_grace.qha as q
+    T = np.arange(0, 601, 10.); strains = np.linspace(-.04, .08, 9)
+    res, table, base = q.run(bulk("Al", a=3.99), EMT(), (4, 4, 4), 40., strains, T)
+    vib = [q.Vibrations(q.relax(base, EMT(), v)[0], EMT(), (4, 4, 4), 40.) for v in table[:, 0]]
+    kJ, J = units._e * units._Nav / 1e3, units._e * units._Nav
+    F, S, C = (np.array([[f(v, t) for v in vib] for t in T]) * k for f, k in ((q.Vibrations.free_energy, kJ), (q.Vibrations.entropy, J), (q.Vibrations.cv, J)))
+    ref = PhonopyQHA(volumes=table[:, 0], electronic_energies=table[:, 1], temperatures=T, free_energy=F, cv=C, entropy=S, eos="birch_murnaghan", t_max=580)
+    n = len(ref.thermal_expansion)
+    al = np.array(ref.thermal_expansion); i = slice(5, n - 1)
+    fd = np.gradient(np.log(res["V"]), T); print("alpha vs dlnV/dT", abs(res["alpha"][8:-1] / fd[8:-1] - 1).max()); assert np.allclose(res["alpha"][8:-1], fd[8:-1], rtol=.01)
+    print("alpha 300K", res["alpha"][30], al[30], "maxdev", abs(res["alpha"][i] / al[i] - 1).max())
+    print("B 300K", res["B"][30], ref.bulk_modulus_temperature[30], " Cp", res["Cp"][30] * J, ref.heat_capacity_P_numerical[30])
+    assert abs(res["alpha"][i] / al[i] - 1).max() < .02 and abs(res["B"][:n] / np.array(ref.bulk_modulus_temperature)[:n] - 1).max() < .01
+    assert abs(res["Cp"][30] * J / ref.heat_capacity_P_numerical[30] - 1) < .02
+    # identities: S = -dG/dT, V = dG/dP, B = -V dP/dV
+    fine = q.quasi_harmonic(table[:, 0], table[:, 1], vib, np.arange(20, 601, 1.))
+    s = -np.gradient(fine["G"], fine["T"]); print("S vs -dG/dT", abs(s / fine["S"] - 1)[1:-1].max()); assert np.allclose(s[1:-1], fine["S"][1:-1], rtol=2e-3)
+    hi, lo = (q.quasi_harmonic(table[:, 0], table[:, 1], vib, [300.], P * units.GPa) for P in (1.1, .9))
+    one = q.quasi_harmonic(table[:, 0], table[:, 1], vib, [300.], units.GPa)
+    V = (hi["G"] - lo["G"]) / (.2 * units.GPa); B = -one["V"] * .2 / (hi["V"] - lo["V"])
+    print("V", V, one["V"], "B", B, one["B"]); assert np.allclose(V, one["V"], rtol=1e-4) and np.allclose(B, one["B"], rtol=.01)
+    assert abs(q.crossings(np.array([0., 10, 20]), np.array([-1., -.5, .5]))[0] - 15) < 1e-9
+    try: q.run(bulk("Cu", "bcc", a=2.87), EMT(), (4, 4, 4), 40., strains, T); raise SystemExit("bcc Cu accepted")
+    except ValueError as e: print("refused:", e)
+    print("OK")
+""")
+
+name = "grace-light -- handed shift equals molecular dynamics; mirror pump gives the mirror image; none in ZnS, rutile"
+rc, out = run_with_src(["-W", "ignore", "-c", light_check], timeout=300)
+record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-500:])
+
+name = "grace-qha -- expansion, B, Cp equal phonopy's QHA; S, V, B identities; unstable phase refused"
+if run_with_src(["-c", "import phonopy"])[0] == 0:
+    rc, out = run_with_src(["-W", "ignore", "-c", qha_check], timeout=300)
+    record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-500:])
+else:
+    record(name, "skip", "phonopy not installed")
+
+heat_light_grace = textwrap.dedent("""
+    import os, subprocess, sys, tempfile
+    import numpy as np
+    from ase.build import bulk
+    from ase.spacegroup import crystal
+    os.chdir(tempfile.mkdtemp())
+    def go(module, *args):
+        r = subprocess.run([sys.executable, "-W", "ignore", "-m", "vasp_grace." + module, "--model", sys.argv[1], *args],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-500:]
+        return r.stdout
+    crystal(["P", "B", "O"], [(0, 0, 0), (0, .5, .25), (.138, .26, .131)], spacegroup=82,
+            cellpar=[4.338, 4.338, 6.645, 90, 90, 90]).write("BPO4", format="vasp", sort=True)
+    out = go("condmat.light", "--poscar", "BPO4")
+    rows = [x.split() for x in open("light.dat") if x[0] != "#"]
+    print(out[-900:])
+    # four E modes make it chiral, four B modes do not (Zeng et al., Science 2025)
+    assert [r[5] for r in rows if r[1] == "2"] == ["1"] * 4 and [r[5] for r in rows if r[1] == "1"] == ["0"] * 4
+    assert all(abs(float(r[0]) / f - 1) < .12 for r, f in zip([r for r in rows if r[1] == "2"], (7.0, 18.1, 28.3, 32.2)))   # DFT
+    bulk("Al", a=4.05).write("Al", format="vasp")
+    go("qha", "--poscar", "Al", "--supercell", "4", "4", "4", "--tmax", "300", "--volumes", "7")
+    alpha = np.loadtxt("qha.dat")[-1, 5]
+    print("Al expansion at 300 K", alpha); assert 60 < alpha < 95         # 69e-6/K measured
+    print("OK")
+""")
+name = "GRACE: BPO4 turns chiral under light through its E modes only; thermal expansion of Al"
+if HAS_TP and run_with_src(["-c", "import phonopy"])[0] == 0:
+    rc, out = run_with_src(["-W", "ignore", "-c", heat_light_grace, GRACE_MODEL], timeout=300)
+    record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-600:])
+else:
+    record(name, "skip", "tensorpotential or phonopy not installed")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
