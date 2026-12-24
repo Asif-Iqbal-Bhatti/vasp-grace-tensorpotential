@@ -27,6 +27,7 @@ vasp-grace reads `POSCAR` and `INCAR`, computes energies, forces and stresses wi
 | Run my VASP inputs (relax, MD, phonons, elastic constants) on a potential | `vasp-grace` | [VASP drop-in](#vasp-drop-in) |
 | Check that a model is physically consistent on my structure before a long run | `grace-check` | [Physics checks](#physics-checks-before-a-long-run) |
 | Find structures the model has not seen, to label with DFT | `grace-active-learning` | [Uncertainty](#uncertainty-when-to-trust-the-model) |
+| Train a model on my own VASP runs, and measure what it brought | `grace-finetune` | [Fine-tuning](#fine-tuning-on-your-vasp-runs) |
 | Sample site disorder or swaps with Monte Carlo | `grace-mc` | [Uncertainty](#uncertainty-when-to-trust-the-model) |
 | Build an edge, screw or mixed dislocation | `grace-dislocation` | [Dislocations](#dislocations) |
 | Compute a migration barrier with climbing-image NEB | `grace-neb` | [Barriers and diffusion](#barriers-and-diffusion) |
@@ -117,9 +118,9 @@ POSCAR + INCAR ──► vasp-grace ──► OUTCAR · CONTCAR · XDATCAR · EL
  ───────────────   ──────────────          grace-symmetry      verdict, chirality
  check             neb                     grace-topo-phonons  Weyl points, charges
  active-learning   diffusion               grace-phonon-berry  Zak phase, curvature
- mc                lihopping               grace-chiral-phonons  angular momentum
- dislocation       kappa                   grace-light         structure under a laser pulse
-                   qha                     grace-topology      persistent homology
+ finetune          lihopping               grace-chiral-phonons  angular momentum
+ mc                kappa                   grace-light         structure under a laser pulse
+ dislocation       qha                     grace-topology      persistent homology
                                            grace-moire         twisted bilayers
 ```
 
@@ -160,7 +161,7 @@ The foundation models are released under the Academic Software License.
 
 ## Uncertainty: when to trust the model
 
-`grace-active-learning` and `grace-mc` flag structures the model has not seen, so you can label them with DFT and fine-tune.
+`grace-active-learning` and `grace-mc` flag structures the model has not seen, so you can label them with DFT and [fine-tune](#fine-tuning-on-your-vasp-runs).
 
 | | CALM (`--calm MODEL`) | Committee (`--models m1 m2 …`) |
 |---|---|---|
@@ -175,6 +176,42 @@ grace-mc --poscar POSCAR --model GRACE-2L-OMAT-medium-ft-AM --calm --swap Cl S -
 ```
 
 Both write `uncertainty_log.dat` and `flagged/POSCAR_*`. Example: on the 108-atom argyrodite cell in `tests/POSCAR` with `GRACE-2L-OMAT-medium-base`, max γ is 0.85 for the relaxed cell and 1.50 and 3.51 after random displacements of 0.3 and 0.6 Å, so only the distorted cells are flagged. In Python, `load_calculator(name, uq=True)` from `vasp_grace.calculator` gives per-atom γ in `calc.results["gamma"]`.
+
+---
+
+## Fine-tuning on your VASP runs
+
+```bash
+grace-finetune --data runs/ --dry_run      # check the data and write the inputs
+grace-finetune --data runs/                # train, then compare both models on unseen runs
+```
+
+`grace-finetune` reads every `vasprun.xml` below a folder, trains a GRACE foundation model on them with `gracemaker`, and reports the errors before and after on runs that were not used in training. With `grace-active-learning` and `grace-check` it closes the loop:
+
+```
+MD with the model ─► grace-active-learning ─► VASP on the flagged structures ─► grace-finetune ─► grace-check ─► MD
+```
+
+It looks after the mistakes that spoil a fit or make it look better than it is:
+
+- Frames whose electronic loop did not converge are left out, and so are band-structure runs and huge forces.
+- Runs with a different `ENCUT`, functional, vdW correction, +U or `POTCAR` are refused, with the names of the odd ones.
+- The data are split by run, not by frame, and restarts stay with the run they continue. The final errors come from a third set that is not used to choose the best checkpoint either.
+- If the new model is worse on unseen runs, the report says so.
+
+As a test without DFT, 28 MgO frames were labelled by another GRACE model. In two minutes on a laptop GPU, the force error on unseen runs went from 0.35 to 0.17 eV/Å and the energy error from 34 to 7 meV/atom.
+
+<details>
+<summary>Options and limits</summary>
+
+- `--frozen` trains the readout only, for very little data. `--updates`, `--batch` and `--lr` control the training; lower `--batch` if the GPU runs out of memory.
+- On a cluster: `--dry_run`, then `gracemaker input.yaml` in the output folder, then `--evaluate`.
+- At most 50 frames are taken from one run (`--per_run`), because neighbouring MD frames carry little new information.
+- With fewer than three independent runs, each run is cut in time instead, and the report warns that the errors are then optimistic.
+- The reader was compared with ASE's on 51 VASP output files from the pymatgen test set.
+- The errors hold for structures like those in the test set, not for others.
+
+</details>
 
 ---
 
@@ -497,6 +534,7 @@ vasp-grace-tensorpotential/
 │   ├── main.py                 vasp-grace (VASP drop-in)
 │   ├── check.py                grace-check
 │   ├── active_learning.py      grace-active-learning
+│   ├── finetune.py             grace-finetune
 │   ├── montecarlo.py           grace-mc
 │   ├── dislocation.py          grace-dislocation
 │   ├── neb.py                  grace-neb

@@ -329,7 +329,7 @@ for script in all_scripts:
 section("7. CLI validation  (--help for all GRACE modules)")
 
 for script in ["active_learning.py", "montecarlo.py", "thermal_conductivity.py",
-               "neb.py", "diffusion.py", "check.py", "qha.py", "condmat/chiral_phonons.py", "condmat/light.py",
+               "neb.py", "diffusion.py", "check.py", "qha.py", "finetune.py", "condmat/chiral_phonons.py", "condmat/light.py",
                "condmat/topological_phonons.py", "condmat/phonon_berry.py"]:
     path = os.path.join(SCRIPT_DIR, script)
     rc, out = run([PYTHON, path, "--help"])
@@ -1211,6 +1211,136 @@ if HAS_TP and run_with_src(["-c", "import phonopy"])[0] == 0:
     record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-600:])
 else:
     record(name, "skip", "tensorpotential or phonopy not installed")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 14. Fine-tuning
+# ──────────────────────────────────────────────────────────────────────────────
+
+section("14. grace-finetune")
+
+finetune_check = textwrap.dedent(r"""
+    import os, sys, tempfile, warnings; warnings.filterwarnings("ignore")
+    import numpy as np
+    from ase.build import bulk
+    from ase.calculators.emt import EMT
+    from ase.io import read
+    from vasp_grace import finetune as ft
+
+    def vasprun(path, frames, steps=None, nelm=60, encut=520, cut=False, u=None):
+        # a vasprun.xml with the parts of the real format that the reader uses
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        v = lambda x: "".join("<v> " + " ".join(f"{c:.8f}" for c in row) + " </v>\n" for row in x)
+        s = frames[0].get_chemical_symbols(); kinds = list(dict.fromkeys(s))
+        out = ['<?xml version="1.0" encoding="ISO-8859-1"?>\n<modeling>\n<incar><i name="ENCUT">%g</i></incar>' % encut,
+               '<parameters><separator name="electronic"><i name="ENMAX">%g</i><i type="string" name="GGA">PE</i><separator name="convergence"><i type="int" name="NELM">%d</i></separator></separator><separator name="other"><i type="int" name="NELM">1</i></separator></parameters>' % (encut, nelm),
+               '<kpoints><varray name="kpointlist"><v> 0 0 0 </v></varray><varray name="weights"><v> 1 </v></varray></kpoints>',
+               f'<atominfo><atoms> {len(s)} </atoms><types> {len(kinds)} </types><array name="atoms"><dimension dim="1">ion</dimension><field type="string">element</field><field type="int">atomtype</field><set>'
+               + "".join(f"<rc><c>{x:2s}</c><c>{kinds.index(x)+1}</c></rc>" for x in s) + '</set></array><array name="atomtypes"><set>'
+               + "".join(f"<rc><c>{s.count(x)}</c><c>{x:2s}</c><c>1.0</c><c>1.0</c><c> PAW_PBE {x} 01Jan2000 </c></rc>" for x in kinds) + "</set></array></atominfo>"]
+        st = lambda a: f'<crystal><varray name="basis">{v(a.cell.array)}</varray></crystal><varray name="positions">{v(a.get_scaled_positions(wrap=False))}</varray>'
+        out.append(f'<structure name="initialpos">{st(frames[0])}</structure>')
+        for k, a in enumerate(frames):
+            n = steps[k] if steps else 8; e = a.get_potential_energy(); x, y, z, yz, xz, xy = a.get_stress() / (-0.1 * ft.units.GPa)
+            en = f'<energy><i name="e_fr_energy"> {e:.8f} </i><i name="e_wo_entrp"> {e+.02:.8f} </i><i name="e_0_energy"> {e+.01:.8f} </i></energy>'
+            out.append("<calculation>" + f"<scstep>{en}</scstep>" * n + f'<structure>{st(a)}</structure><varray name="forces">{v(a.get_forces())}</varray><varray name="stress">{v([[x,xy,xz],[xy,y,yz],[xz,yz,z]])}</varray>{en}</calculation>')
+        text = "\n".join(out) + "\n</modeling>\n"
+        open(path, "w").write(text[:int(len(text) * .9)] if cut else text)
+
+    def md(seed, n=6, start=None, metal="Cu", amp=.08):
+        rng = np.random.default_rng(seed); L = []
+        a = start.copy() if start is not None else bulk(metal, cubic=True)
+        for k in range(n):
+            b = a.copy()
+            if k or start is None: b.positions += rng.normal(0, amp, b.positions.shape)
+            b.calc = EMT(); b.get_forces(); b.get_stress(); L.append(b)
+        return L
+
+    if __name__ == "__main__":
+        os.chdir(tempfile.mkdtemp())
+        first = md(0); vasprun("runs/a/vasprun.xml", first)
+        # same numbers as ASE's own reader
+        mine, ref = ft.read_vasprun("runs/a/vasprun.xml").frames, read("runs/a/vasprun.xml", index=":")
+        assert len(mine) == len(ref) == 6
+        for x, y, z in zip(mine, ref, first):
+            assert np.allclose(x.positions, y.positions) and np.allclose(x.get_forces(), y.get_forces()) and np.allclose(x.get_stress(), y.get_stress())
+            assert np.isclose(x.get_potential_energy(), y.get_potential_energy(force_consistent=True)) and np.allclose(x.get_stress(), z.get_stress(), atol=1e-7)
+        vasprun("runs/a_restart/vasprun.xml", md(1, start=first[-1]))                        # continues a
+        vasprun("runs/b/vasprun.xml", md(2), steps=[8, 60, 8, 0, 8, 8])                       # one unconverged, one without SCF
+        vasprun("runs/c/vasprun.xml", md(3), cut=True)                                        # killed job
+        for k in range(4, 9): vasprun(f"runs/m{k}/vasprun.xml", md(k, start=bulk("Cu", cubic=True)))  # same start, different MD
+        vasprun("runs/ni/vasprun.xml", md(20, metal="Ni"))                                    # only run with Ni
+        runs = ft.collect(["runs"]); by = {r.name.split(os.sep)[1]: r for r in runs}
+        print({k: (len(r.frames), r.dropped) for k, r in by.items()})
+        assert by["b"].dropped == {"electronic loop not converged": 1, "no electronic steps": 1} and len(by["b"].frames) == 4
+        assert by["c"].dropped == {"incomplete file": 1} and 3 <= len(by["c"].frames) < 6
+        assert [len(g) for g in ft.linked(runs)].count(2) == 1 and len(ft.linked(runs)) == 9
+        for seed in range(30):
+            sets, where, warn = ft.split(runs, seed); at = dict(zip(by, where))
+            assert at["a"] == at["a_restart"] and at["ni"] == "train" and warn is None and all(sets.values())
+            assert sum(map(len, sets.values())) == sum(len(r.frames) for r in runs)
+        # one long run: cut in time, no overlap, and it says so
+        one = ft.Run("x"); one.frames = md(9, 40); sets, _, warn = ft.split([one])
+        pos = {k: [next(i for i, f in enumerate(one.frames) if f is a) for a in v] for k, v in sets.items()}
+        assert max(pos["train"]) + 1 < min(pos["val"]) and max(pos["val"]) + 1 < min(pos["test"]) and "optimistic" in warn
+        # runs that cannot be mixed
+        assert ft.differences(runs) == ([], [])
+        vasprun("runs/odd/vasprun.xml", md(10), encut=400); fatal, _ = ft.differences(ft.collect(["runs"]))
+        print(fatal); assert len(fatal) == 1 and "ENMAX" in fatal[0] and "odd" in fatal[0]
+        pair = [ft.Run("p"), ft.Run("q")]                    # the same method, written by two VASP versions
+        for x, st in zip(pair, (dict(GGA="PE", ENMAX=520., METAGGA="--", LUSE_VDW="F"), dict(GGA="--", ENMAX=520., HFSCREEN=.2))):
+            x.frames, x.settings, x.potcar = first, st, {"Cu": "PAW_PBE Cu"}
+        assert ft.differences(pair) == ([], []); pair[1].potcar = {"Cu": "PAW_PBE Cu_pv"}; assert "POTCAR of Cu" in ft.differences(pair)[0][0]
+        pair[1].potcar = pair[0].potcar; pair[1].settings["LHFCALC"] = "T"; assert len(ft.differences(pair)[0]) == 2
+        # energy per element, and the report
+        L = md(11) + md(12, metal="Ni"); e = np.array([a.get_potential_energy() - 3 * list(a.symbols).count("Cu") + 2 * list(a.symbols).count("Ni") for a in L])
+        for a in L: a.calc = ft.SinglePointCalculator(a, **a.calc.results)
+        s = ft.element_shift(L, e); assert np.isclose(s["Cu"], 3) and np.isclose(s["Ni"], -2)
+        r = ft.errors(L, [(x, a.get_forces() + .1, None) for x, a in zip(e, L)], s); assert r["energy"] < 1e-6 and np.isclose(r["forces"], .1)
+        assert "helped" in ft.verdict(dict(energy=5, forces=.2), dict(energy=2, forces=.1)) and "WORSE" in ft.verdict(dict(energy=5, forces=.1), dict(energy=5, forces=.2))
+        print("OK")
+""")
+name = "grace-finetune -- vasprun.xml as ASE reads it, bad frames dropped, split by run, mixed settings refused"
+rc, out = run_with_src(["-W", "ignore", "-c", finetune_check], timeout=300)
+record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-500:])
+
+finetune_labels = textwrap.dedent("""
+    # A second GRACE model stands in for DFT
+    import sys; sys.path.insert(0, ".")
+    import numpy as np
+    from ase.build import bulk
+    from ase.calculators.singlepoint import SinglePointCalculator
+    from helper import vasprun
+    from vasp_grace.calculator import load_calculator
+    calc = load_calculator("GRACE-2L-SMAX-medium"); rng = np.random.default_rng(1)
+    for run in range(8):
+        frames = []
+        for k in range(4):
+            a = bulk("MgO", "rocksalt", a=4.21 * (1 + rng.uniform(-.01, .015)), cubic=True)
+            a.positions += rng.normal(0, .1, a.positions.shape); a.calc = calc
+            a.calc = SinglePointCalculator(a, energy=a.get_potential_energy(), forces=a.get_forces(), stress=a.get_stress())
+            frames.append(a)
+        vasprun(f"runs/{run}/vasprun.xml", frames)
+""")
+finetune_grace = textwrap.dedent("""
+    import os, subprocess, sys, tempfile
+    os.chdir(tempfile.mkdtemp())
+    model, helper, labels = sys.argv[1:]
+    open("helper.py", "w").write(helper)
+    for cmd in (["-c", labels], ["-m", "vasp_grace.finetune", "--data", "runs", "--model", model, "--updates", "150"]):
+        r = subprocess.run([sys.executable, "-W", "ignore", *cmd], capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-500:]
+    print(r.stdout[-900:])
+    row = next(x.split() for x in open("finetune/report.txt", encoding="utf-8") if x.startswith("forces"))
+    assert float(row[2]) < 0.8 * float(row[1]), row
+    print("OK")
+""")
+name = "GRACE: fine-tuning lowers the force error on runs it never saw"
+if HAS_TP and os.path.isdir(os.path.expanduser("~/.cache/grace/GRACE-2L-SMAX-medium")):
+    rc, out = run_with_src(["-W", "ignore", "-c", finetune_grace, GRACE_MODEL, finetune_check, finetune_labels], timeout=600)
+    record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-600:])
+else:
+    record(name, "skip", "tensorpotential or the model GRACE-2L-SMAX-medium not installed")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
