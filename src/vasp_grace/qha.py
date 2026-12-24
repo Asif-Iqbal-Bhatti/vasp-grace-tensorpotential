@@ -8,7 +8,7 @@ functions of temperature.
 
 Method
 ------
-    1. Relax the primitive cell. For each volume, relax the cell shape and the atoms
+    1. Relax the primitive cell at --pressure. For each volume around it, relax the cell shape and the atoms
        at that volume.
     2. Phonons at each volume (phonopy, space-group symmetrized), and from them the
        vibrational free energy F(V, T) on a q-mesh, with zero-point motion.
@@ -57,14 +57,16 @@ KB = units.kB
 IMAGINARY = -0.1                                # THz; smaller values are noise near Γ
 
 
-def relax(atoms, calc, volume=None, fmax=1e-3, steps=300):
-    """Relax cell and atoms with the space group kept; at fixed volume if one is given."""
+def relax(atoms, calc, volume=None, pressure=0.0, fmax=1e-3, steps=300):
+    """Relax cell and atoms with the space group kept, at a fixed volume if one is given,
+    otherwise at `pressure` (eV/Å³)."""
     a = atoms.copy()
     if volume:
         a.set_cell(a.cell.array * (volume / a.get_volume())**(1 / 3), scale_atoms=True)
     a.calc = calc
     a.set_constraint(FixSymmetry(a, symprec=1e-3))
-    ok = bool(BFGS(FrechetCellFilter(a, constant_volume=bool(volume)), logfile=None).run(fmax=fmax, steps=steps))
+    ok = bool(BFGS(FrechetCellFilter(a, constant_volume=bool(volume),
+                                    scalar_pressure=0.0 if volume else pressure), logfile=None).run(fmax=fmax, steps=steps))
     a.set_constraint()
     return a, ok
 
@@ -156,7 +158,8 @@ def quasi_harmonic(volumes, energies, vibrations, temperatures, pressure=0.0):
 
 def run(atoms, calc, supercell, mesh, strains, temperatures, pressure=0.0, delta=0.01):
     """Whole calculation for one phase. Returns (result dict, volume table, relaxed atoms)."""
-    base, ok = relax(atoms, calc)
+    # the volumes are centred on the one at this pressure
+    base, ok = relax(atoms, calc, pressure=pressure * units.GPa)
     table, vib = [], []
     for x in strains:
         a, good = relax(base, calc, base.get_volume() * (1 + x))
@@ -270,7 +273,7 @@ def main():
     np.savetxt("qha_volumes.dat", table, fmt="%12.6f", header="V_A3  E_eV  min_freq_THz  F_0K_eV  a_A  b_A  c_A")
 
     lines = [f"{atoms.get_chemical_formula()}, model {args.model}, {args.pressure:g} GPa",
-             f"Static volume (no vibrations): {base.get_volume() / n:.4f} Å³/atom", "",
+             f"Static volume at this pressure (no vibrations): {base.get_volume() / n:.4f} Å³/atom", "",
              "    T      V (Å³/atom)  α (10⁻⁶/K)   B (GPa)   Cp (J/mol/K)   γ"]
     for t in (0, 100, 300, 500, 1000, 1500, 2000):
         i = int(np.argmin(np.abs(res["T"] - t)))

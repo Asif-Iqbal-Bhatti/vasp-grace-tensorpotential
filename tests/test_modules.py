@@ -1199,6 +1199,10 @@ heat_light_grace = textwrap.dedent("""
     go("qha", "--poscar", "Al", "--supercell", "4", "4", "4", "--tmax", "300", "--volumes", "7")
     alpha = np.loadtxt("qha.dat")[-1, 5]
     print("Al expansion at 300 K", alpha); assert 60 < alpha < 95         # 69e-6/K measured
+    V0 = np.loadtxt("qha.dat")[-1, 1]
+    go("qha", "--poscar", "Al", "--supercell", "4", "4", "4", "--tmax", "300", "--volumes", "7", "--pressure", "10")
+    ratio = np.loadtxt("qha.dat")[-1, 1] / V0
+    print("Al V(10 GPa) / V(0) at 300 K", ratio); assert 0.87 < ratio < 0.92      # Murnaghan with B = 68-76 GPa, B' = 4.5: 0.89-0.90
     print("OK")
 """)
 name = "GRACE: BPO4 turns chiral under light through its E modes only; thermal expansion of Al"

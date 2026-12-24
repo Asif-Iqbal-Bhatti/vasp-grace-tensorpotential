@@ -405,7 +405,7 @@ For BPO₄, `GRACE-2L-OAM` finds that all four doubly degenerate infrared modes 
 - **Method:** three force calls per pumped mode give its cubic coupling to all other modes. Only the primitive cell is needed, so a small crystal takes seconds. The absorbed energy fixes the amplitude, so no Born charges are needed.
 - **Handedness** is the part of the displacement that changes sign under every mirror and rotoinversion of the crystal. Crystals with inversion symmetry cannot get one, and neither can zinc blende.
 - **Against molecular dynamics:** in a model crystal with one phonon set in motion, the time-averaged handed displacement agrees with the prediction within 0.1 %.
-- **Against DFT:** for BPO₄, the largest coupling of each of the four pumped modes agrees with the values of Zhu et al. within 8 %, with no fine-tuning. The polarization angle within each pair and the sign of each mode were fitted, since they are conventions the comparison needs. Some smaller couplings are off by up to a factor of two or three.
+- **Against DFT:** for BPO₄, the 16 couplings of Zhu et al. have the right signs relative to each other, and a typical error of a factor of 1.5 (2.7 at worst), with no fine-tuning. One angle per pumped mode was fitted in this comparison: it is the direction that light along the a axis drives, and it needs Born charges, which the potential does not have. Treat displacements as good to about a factor of two, and check a promising case with DFT.
 - **Limits:** fixed cell, cubic coupling only, one mode pumped on resonance, no electronic excitation. How well light couples to a mode needs Born charges from DFT. The tool warns about soft modes, strong higher-order terms and too large amplitudes.
 
 </details>
