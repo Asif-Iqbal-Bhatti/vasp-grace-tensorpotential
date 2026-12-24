@@ -329,7 +329,7 @@ for script in all_scripts:
 section("7. CLI validation  (--help for all GRACE modules)")
 
 for script in ["active_learning.py", "montecarlo.py", "thermal_conductivity.py",
-               "neb.py", "diffusion.py", "check.py", "qha.py", "finetune.py", "distinguish.py", "calibrate.py", "condmat/chiral_phonons.py", "condmat/light.py", "condmat/compute.py",
+               "neb.py", "diffusion.py", "check.py", "qha.py", "finetune.py", "distinguish.py", "calibrate.py", "condmat/chiral_phonons.py", "condmat/light.py", "condmat/choreography.py", "condmat/compute.py",
                "condmat/topological_phonons.py", "condmat/phonon_berry.py"]:
     path = os.path.join(SCRIPT_DIR, script)
     rc, out = run([PYTHON, path, "--help"])
@@ -1576,6 +1576,109 @@ calibrate_grace = textwrap.dedent("""
 name = "GRACE: one measured crystal corrects the density of ZnS, and grace-distinguish uses the corrected model"
 if HAS_TP:
     rc, out = run_with_src(["-W", "ignore", "-c", calibrate_grace, GRACE_MODEL], timeout=900)
+    record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-600:])
+else:
+    record(name, "skip", "tensorpotential not installed")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 18. Order in the motion
+# ──────────────────────────────────────────────────────────────────────────────
+
+section("18. grace-choreography")
+
+choreography_check = textwrap.dedent(r"""
+    import itertools, numpy as np, warnings; warnings.filterwarnings("ignore")
+    from ase.calculators.calculator import Calculator, all_changes
+    from ase.neighborlist import neighbor_list
+    from ase.spacegroup import crystal
+    from vasp_grace.condmat import choreography as C
+    from vasp_grace.condmat.light import GammaModes, primitive, operations
+
+    class Springs(Calculator):
+        # bonds with a cubic term, all at rest in the ideal crystal; any supercell in any order of the atoms
+        implemented_properties = ["energy", "forces"]
+        def __init__(self, atoms, cutoff):
+            super().__init__(); self.cell, self.frac, self.z, self.cutoff = atoms.cell.array, atoms.get_scaled_positions(), atoms.numbers, cutoff; self.known = {}
+        def calculate(self, atoms=None, properties=None, system_changes=all_changes):
+            super().calculate(atoms, properties, system_changes)
+            d = (atoms.positions @ np.linalg.inv(self.cell))[:, None] - self.frac; far = np.linalg.norm((d - np.round(d)) @ self.cell, axis=2) + 9. * (atoms.numbers[:, None] != self.z)
+            b = far.argmin(1); k = np.arange(len(b)); rest = (self.frac[b] + np.round(d[k, b])) @ self.cell; key = rest.round(3).tobytes()
+            if key not in self.known:
+                a = atoms.copy(); a.positions = rest; self.known[key] = neighbor_list("ijDd", a, self.cutoff)
+            i, j, D, d0 = self.known[key]; u = atoms.positions - rest; v = D + u[j] - u[i]; r = np.linalg.norm(v, axis=1); x = r - d0
+            z = atoms.numbers[i] * atoms.numbers[j]; k = np.where(d0 < 2.6, 6. + .01 * (z % 97), .6); c = -2 * k
+            F = np.zeros_like(u); np.add.at(F, i, ((k * x + .5 * c * x**2) / r)[:, None] * v); self.results = {"energy": .5 * (.5 * k * x**2 + c * x**3 / 6).sum(), "forces": F}
+
+    cub = lambda a: [a] * 3 + [90] * 3
+    cases = {"Cu2O": ((["Cu", "O"], [(0, 0, 0), (.25,) * 3]), dict(spacegroup=224, setting=2, cellpar=cub(4.27)), {"Cu": 12, "O": None}, "224.113"),
+             "FeS2": ((["Fe", "S"], [(0, 0, 0), (.385,) * 3]), dict(spacegroup=205, cellpar=cub(5.418)), {"Fe": 6, "S": 3}, "205.33"),
+             "MgAl2O4": ((["Mg", "Al", "O"], [(.125,) * 3, (.5,) * 3, (.2624,) * 3]), dict(spacegroup=227, setting=2, cellpar=cub(8.083)), {"Mg": None, "Al": 12, "O": 6}, "227.131"),
+             "FeSi": ((["Fe", "Si"], [(.137,) * 3, (.842,) * 3]), dict(spacegroup=198, cellpar=cub(4.489)), {"Fe": 3, "Si": 3}, "198.9")}
+    rng = np.random.default_rng(3); clock = np.arange(24) / 24
+    for name, (args, kw, scores, group) in cases.items():
+        a = primitive(crystal(*args, **kw)); m = GammaModes(a, Springs(a, 4.2)); sym = np.array(a.get_chemical_symbols()); hosts = C.host_sites(m.ops, len(a)); assert m.thz[0] > .5, m.thz
+        for s, n in scores.items(): assert {h for h, x in zip(hosts, sym) if x == s} == {(n, True)} if n else not any(h[1] for h, x in zip(hosts, sym) if x == s), (name, s, hosts)
+        # one dance for every four atoms on threefold sites in the primitive cell
+        found = C.dances(m); assert len(found) == sum(len(s) == 2 for s in m.sets) == sum(h[1] for h in hosts) / 4
+        for d in found:
+            # every operation, applied to the moving atoms themselves, is the same as a shift or a reversal of time
+            path = lambda t: np.cos(2 * np.pi * t)[:, None] * d["pair"][:, 0] + np.sin(2 * np.pi * t)[:, None] * d["pair"][:, 1]
+            for (R, D), (shift, back) in zip(m.ops, d["actions"]): assert np.abs(path(clock) @ D.T - path(shift - clock if back else shift + clock)).max() < 1e-5
+            # no snapshot has more symmetry than the best one found, and none has all of it
+            most = max(sum(np.abs(D @ u - u).max() < 1e-6 for _, D in m.ops) for u in path(np.arange(360) / 360)); assert most <= d["snapshot"] < len(m.ops)
+            r = d["share"] > 1e-6; L = d["L"]; assert np.linalg.norm(L.sum(0)) < 1e-6 and C.magnetic_group(a, L) == group, C.magnetic_group(a, L)
+            for s, n in scores.items():
+                k = np.flatnonzero((sym == s) & r)
+                if n and len(k):
+                    assert d["circle"][k].min() > 1 - 1e-6 and len(m.ops) == n * (sym == s).sum()            # perfect circles; score = operations per atom
+                    if len(k) == 4: assert C.swarm_overlap(d["pair"], k) > 1 - 1e-8                          # the satellites of Boyle et al.
+            # forwards: atoms on threefold axes turn right-handed about these four directions, in every crystal
+            on = [i for i in range(len(a)) if hosts[i][1] and r[i]]; four = np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]]) / 3**.5; assert all((four @ L[i] / np.linalg.norm(L[i])).max() > 1 - 1e-6 for i in on)
+            # light: two pulses against any Raman tensor with the symmetry of the crystal
+            X = rng.normal(size=(3, 3, len(d["pair"]))); X = sum(np.einsum("ai,bj,kl,ijl->abk", R, R, D, X + X.transpose(1, 0, 2)) for R, D in m.ops) / len(m.ops); f = X @ d["pair"]; T = C.raman_map(d["pair"], m.ops)
+            assert (np.abs(f).max() < 1e-9) == (T is None)
+            if T is not None:
+                q = np.zeros(2); v = np.zeros(2); w = 2 * np.pi; turn = lambda q, v, t: (q * np.cos(w * t) + v / w * np.sin(w * t), v * np.cos(w * t) - q * w * np.sin(w * t))
+                v = v + f[0, 0]; q, v = turn(q, v, 1 / 6); v = v + f[1, 1]; sense = 2 * w * (q[0] * v[1] - q[1] * v[0]) / (v @ v + w * w * q @ q); p = C.two_pulses(T); assert abs(abs(sense) - 1) < 1e-9 and abs(p - (sense > 0)) < 1e-9 and p > .5, (sense, p)      # x first, then y, runs it forwards in every crystal
+            three, I, h = C.bragg_peaks(a, d["pair"]); G = np.array(three) @ np.linalg.inv(kw["cellpar"][0] * np.eye(3)); assert np.allclose(a.cell.array @ G.T, np.round(a.cell.array @ G.T), atol=1e-6)
+            ph = np.angle(np.fft.fft(I, axis=0)[h]); assert np.allclose(np.abs(np.exp(1j * (ph[1] - ph[0])) - 1), 3**.5, atol=1e-3) and (h == 1 or T is None)
+        print(name, *[f"{d['thz']:.1f} THz (snapshot {d['snapshot']} of {len(m.ops)})" for d in found])
+        if name == "FeS2":
+            # the coupling at q = 0 is the third derivative of the energy, which grace-light gets from the forces
+            D = C.Decay(m, [2, 2, 2], 2); s = found[0]["set"]; D.q = np.zeros((1, 3)); D.e = m.vecs[None]; g = 4 * m.coupling_tensor(s, .01)**2; one = np.array([D.coupling(m.vecs[:, [k]], .01)[0] for k in s])
+            print("coupling at q = 0:", one[0][s[0]].max(), "from grace-light:", g[0, 0].max()); assert g.max() > 1e-6 and all(np.allclose(one[i][s[j]], g[i, j], atol=5e-3 * g.max()) for i in range(2) for j in range(2))
+        if name == "Cu2O":
+            D = C.Decay(m, [2, 2, 2], 6); each = np.array([[D.width(found[0]["thz"], D.coupling(m.vecs[:, [k]]), T, 20.) for T in (0, 300, 3000, 6000)] for k in found[0]["set"]]); print("widths", each.round(4).tolist())
+            assert np.allclose(each[0], each[1], rtol=1e-3) and 0 < each[0, 0] < each[0, 1] and abs(each[0, 3] / each[0, 2] - 2) < .02        # both partners alike; at high temperature the width grows like T
+            t = C.follow(m, found[0], .02); assert t[:, 1].min() > .99 and t[:, 2].min() > .99, t.min(0)
+    rows = C.cubic_sites(); assert len({r[0] for r in rows}) == 36 and {(r[1], r[2]) for r in rows if r[3] == 12} == {("Pn-3m", "4b"), ("Pn-3m", "4c"), ("Fd-3m", "16c"), ("Fd-3m", "16d"), ("Im-3m", "8c")} and {r[3] for r in rows} == {3, 6, 12}, rows
+    a = crystal(["Na", "Cl"], [(0, 0, 0), (.5, 0, 0)], spacegroup=225, cellpar=cub(5.6)); a = primitive(a); assert not any(h[1] for h in C.host_sites(operations(a), len(a)))
+    a = primitive(crystal(["Cr", "Si"], [(.25, 0, .5), (0, 0, 0)], spacegroup=223, cellpar=cub(4.56))); m = GammaModes(a, Springs(a, 3.)); pairs = [s for s in m.sets if len(s) == 2]
+    assert pairs and not C.dances(m) and all(None not in C.action(m.vecs[:, s], m.ops) and np.abs(C.angular_momentum(m.vecs[:, s])).max() < 1e-9 for s in pairs)      # chains of Cr3Si: all operations kept, on lines
+    print(len(rows), "kinds of site\nOK")
+""")
+name = "grace-choreography -- every operation on the moving atoms, satellites of Boyle et al., magnetic groups, two pulses, decay against grace-light, 67 sites"
+rc, out = run_with_src(["-W", "ignore", "-c", choreography_check], timeout=300)
+record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-500:])
+
+choreography_grace = textwrap.dedent(r"""
+    import re, os, sys, tempfile, subprocess
+    from ase.io import read, write
+    from ase.spacegroup import crystal
+    os.chdir(tempfile.mkdtemp()); run = lambda *a: subprocess.run([sys.executable, "-W", "ignore", "-m", "vasp_grace.condmat.choreography", *a], capture_output=True, text=True)
+    write("POSCAR", crystal(["Cu", "O"], [(0, 0, 0), (.25,) * 3], spacegroup=224, setting=2, cellpar=[4.27] * 3 + [90] * 3), format="vasp", direct=True)
+    r = run("--model", sys.argv[1], "--lifetime", "--supercell", "2", "2", "2", "--mesh", "4", "--temperature", "0", "300", "--strength", "0.03"); print(r.stdout, r.stderr[-300:]); out = r.stdout
+    assert r.returncode == 0 and "keeps all 48 operations" in out and "four-satellite swarm" in out and "score 12" in out and "224.113" in out and out.count("Lasts at") == 2
+    share, sense = re.search(r"at least (\d+) % of the motion stays in the dance, sense ([\d.]+)", out).groups(); assert int(share) > 95 and float(sense) > 0.95
+    movie = read(next(f for f in os.listdir(".") if f.endswith(".xyz")), index=":"); assert len(movie) == 36
+    write("POSCAR", crystal(["Si", "O"], [(.4697, 0, 0), (.4135, .2669, .1191)], spacegroup=152, cellpar=[4.916, 4.916, 5.405, 90, 90, 120]), format="vasp", direct=True)
+    r = run("--model", sys.argv[1]); assert r.returncode == 0 and "is not cubic" in r.stdout
+    print("OK")
+""")
+name = "GRACE: grace-choreography finds the dance of Cu2O with score 12, and it stays in step"
+if HAS_TP:
+    rc, out = run_with_src(["-W", "ignore", "-c", choreography_grace, GRACE_MODEL], timeout=900)
     record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-600:])
 else:
     record(name, "skip", "tensorpotential not installed")

@@ -12,5 +12,6 @@
 | [Dislocations](dislocations.md) | Edge, screw and mixed dislocations. |
 | [Phonons and symmetry](phonons.md) | Insulator check, chirality, Weyl points and chiral phonons. |
 | [Light on crystals](light.md) | Laser-driven structures, and crystals that compute. |
+| [Order in the motion](choreography.md) | Vibrations with more symmetry than any snapshot: how long they last, how to start and see them. |
 | [Development](development.md) | Optional extras, code layout, tests and plans. |
 | [References](references.md) | Papers behind each tool. |

@@ -38,6 +38,7 @@ POSCAR + INCAR ──► vasp-grace ──► OUTCAR · CONTCAR · XDATCAR · EL
  finetune          lihopping               grace-chiral-phonons  angular momentum
  mc                kappa                   grace-light         structure under a laser pulse
  dislocation       qha                     grace-compute       logic with light pulses
+                                           grace-choreography  order that lies in the motion
                                            grace-topology      persistent homology
                                            grace-moire         twisted bilayers
 ```
@@ -74,6 +75,7 @@ vasp-grace-tensorpotential/
 │       ├── phonon_berry.py         grace-phonon-berry
 │       ├── chiral_phonons.py       grace-chiral-phonons
 │       ├── light.py                grace-light
+│       ├── choreography.py         grace-choreography
 │       ├── compute.py              grace-compute
 │       ├── phonon_tools.py         eigen-solver, Chern numbers, node search, phonopy backend
 │       ├── topology.py             grace-topology

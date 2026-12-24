@@ -14,7 +14,7 @@
 
 **Run your VASP inputs without waiting for DFT.** vasp-grace reads your `POSCAR` and `INCAR`, replaces the DFT step with a [GRACE](https://doi.org/10.1103/PhysRevX.14.021036) machine-learning potential, and writes `OUTCAR` and `CONTCAR` as VASP does. No VASP licence is needed.
 
-It also comes with 20 tools for barriers, diffusion, thermal properties, phonons and more.
+It also comes with 21 tools for barriers, diffusion, thermal properties, phonons and more.
 
 ## 1. Install
 
@@ -98,6 +98,7 @@ Each tool is one command that starts from a structure file. Add `--help` to see 
 | I want to… | Command | Guide |
 |---|---|---|
 | See how a laser pulse changes a crystal | `grace-light` | [Light](docs/guide/light.md#light-driven-structures) |
+| Find vibrations whose motion has more symmetry than any snapshot | `grace-choreography` | [Dances](docs/guide/choreography.md) |
 | See which logic a crystal can compute with light pulses | `grace-compute` | [Computing](docs/guide/light.md#crystals-as-computers) |
 
 ## Can I trust the result?
