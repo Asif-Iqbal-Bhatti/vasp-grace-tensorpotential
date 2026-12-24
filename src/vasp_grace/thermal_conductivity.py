@@ -7,9 +7,9 @@ Lattice thermal conductivity via Reverse Non-Equilibrium MD (rNEMD).
 Implements the Müller-Plathe (1997) velocity-exchange method:
 
     1. Divide the cell into N slabs along the z-axis.
-    2. Every `swap_interval` steps swap the z-velocity of the atom with the
-       highest kinetic energy in the cold slab (slab 0) with the atom with the
-       lowest kinetic energy in the hot slab (slab N/2).
+    2. Every `swap_interval` steps swap the z-velocity of the fastest atom in the
+       cold slab (slab 0) with that of the slowest atom of the same element in
+       the hot slab (slab N/2).
     3. This imposes a controlled heat flux J from cold→hot, and the system
        responds with a temperature gradient dT/dz (hot→cold).
     4. At steady state: κ = J / |dT/dz|
@@ -109,45 +109,34 @@ class MuellerPlatheNEMD:
     def _swap(self):
         """
         Exchange z-velocities between the fastest atom in slab 0 (cold)
-        and the slowest atom in slab N//2 (hot).
+        and the slowest atom of the same element in slab N//2 (hot).
         Returns kinetic energy transferred (eV) to the hot slab.
         """
         slab_ids = self._get_slab_ids()
-        vel      = self.atoms.get_velocities()    # Å/fs
-        masses   = self.atoms.get_masses()        # amu
+        vz       = self.atoms.get_velocities()[:, 2]
+        masses   = self.atoms.get_masses()
+        elements = self.atoms.numbers
+        cold, hot = slab_ids == 0, slab_ids == self.n_slabs // 2
 
-        cold_idx = np.where(slab_ids == 0)[0]
-        hot_idx  = np.where(slab_ids == self.n_slabs // 2)[0]
-
-        if len(cold_idx) == 0 or len(hot_idx) == 0:
+        # Both atoms must have the same mass, or the exchange would change the total
+        # energy and momentum. With several elements, take the one that carries most.
+        best, i, j = 0.0, None, None
+        for z in np.unique(elements):
+            c, h = np.flatnonzero(cold & (elements == z)), np.flatnonzero(hot & (elements == z))
+            if len(c) and len(h):
+                a, b = c[np.argmax(vz[c] ** 2)], h[np.argmin(vz[h] ** 2)]
+                gain = 0.5 * masses[a] * (vz[a] ** 2 - vz[b] ** 2)      # ASE units: this is eV
+                if gain > best:
+                    best, i, j = gain, a, b
+        if i is None:
             return 0.0
 
-        # KE in z-direction (ASE units: amu·Å²/fs²)
-        ke_z_cold = 0.5 * masses[cold_idx] * vel[cold_idx, 2] ** 2
-        ke_z_hot  = 0.5 * masses[hot_idx]  * vel[hot_idx,  2] ** 2
-
-        i = cold_idx[np.argmax(ke_z_cold)]   # fastest in cold
-        j = hot_idx [np.argmin(ke_z_hot)]    # slowest in hot
-
-        # Swap z-velocity components
-        vz_i, vz_j = vel[i, 2], vel[j, 2]
-        vel[i, 2], vel[j, 2] = vz_j, vz_i
+        vel = self.atoms.get_velocities()
+        vel[[i, j], 2] = vel[[j, i], 2]
         self.atoms.set_velocities(vel)
-
-        # Energy transferred to hot slab (gained by atom j)
-        dKE_amu = 0.5 * masses[j] * (vz_i ** 2 - vz_j ** 2)
-        dKE_eV  = dKE_amu * units.fs ** 2 / units._amu / units._e * 1e-20  # amu·Å²/fs² → eV
-        # Simpler: use ASE unit conversion
-        dKE_eV  = dKE_amu * (units.fs ** 2) * units._amu / (units._e * 1e-20)
-
-        # Most reliable: directly use ASE energy units
-        # amu * (Å/fs)^2 = amu * 1e-20 m²/s² → to eV: ×1e-20 * 1.6606e-27 / 1.602e-19
-        _amu_to_eV = 1.0364e-4   # amu·(Å/fs)² → eV
-        dKE_eV = dKE_amu * _amu_to_eV
-
-        self.total_ke_transferred += max(0.0, dKE_eV)
+        self.total_ke_transferred += best
         self.n_swaps += 1
-        return max(0.0, dKE_eV)
+        return best
 
     # ── slab temperature ─────────────────────────────────────────────────────
 
@@ -164,17 +153,19 @@ class MuellerPlatheNEMD:
             if len(idx) < 2:
                 T_slab[s] = np.nan
                 continue
-            ke = 0.5 * np.sum(masses[idx, None] * vel[idx] ** 2) * 1.0364e-4  # eV
+            ke = 0.5 * np.sum(masses[idx, None] * vel[idx] ** 2)  # eV, in ASE units
             T_slab[s] = 2 * ke / (3 * len(idx) * kB)
 
         return T_slab
 
     # ── observer ─────────────────────────────────────────────────────────────
 
-    def make_observer(self, equil_steps, record_interval=100):
+    def make_observer(self, equil_steps, record_interval=100, timestep_fs=1.0):
         """Return a callable observer to attach to the ASE MD object."""
         def observer():
             self.step += 1
+            if self.step == equil_steps + 1:        # count the heat of the production phase only
+                self.total_ke_transferred, self.n_swaps = 0.0, 0
 
             # Velocity swap
             if self.step % self.swap_interval == 0:
@@ -189,7 +180,7 @@ class MuellerPlatheNEMD:
 
                 # Running κ estimate
                 if self.total_ke_transferred > 0 and self.T_slab_n.min() > 2:
-                    kappa = self._estimate_kappa(self.step * 1e-3)  # rough ps estimate
+                    kappa = self._estimate_kappa((self.step - equil_steps) * timestep_fs * 1e-3)
                     if kappa is not None:
                         self.kappa_log.append((self.step, kappa))
 
@@ -242,7 +233,7 @@ class MuellerPlatheNEMD:
         return kappa
 
     def finalize(self, total_steps, timestep_fs):
-        """Compute final κ, write outputs."""
+        """Compute final κ, write outputs. total_steps: steps of the production phase."""
         elapsed_ps = total_steps * timestep_fs * 1e-3
 
         mask   = self.T_slab_n > 0
@@ -289,9 +280,10 @@ class MuellerPlatheNEMD:
             f.write("Müller-Plathe rNEMD — thermal conductivity summary\n")
             f.write("=" * 50 + "\n")
             f.write(f"Target temperature    : {self.temperature} K\n")
-            f.write(f"Total steps           : {total_steps}\n")
+            f.write(f"Mean temperature      : {np.nanmean(T_mean):.1f} K\n")
+            f.write(f"Production steps      : {total_steps}\n")
             f.write(f"Timestep              : {timestep_fs} fs\n")
-            f.write(f"Total time            : {elapsed_ps:.3f} ps\n")
+            f.write(f"Production time       : {elapsed_ps:.3f} ps\n")
             f.write(f"Swaps performed       : {self.n_swaps}\n")
             f.write(f"Total ΔKE transferred : {self.total_ke_transferred:.6f} eV\n")
             f.write(f"κ (W/mK)              : {kappa:.4f}\n" if kappa else "κ: insufficient data\n")
@@ -329,7 +321,8 @@ def main():
     calc = load_calculator(args.model)
 
     # Initialise velocities
-    MaxwellBoltzmannDistribution(atoms, temperature_K=args.temperature)
+    # Half of the kinetic energy goes into the vibrations' potential energy: start with twice as much
+    MaxwellBoltzmannDistribution(atoms, temperature_K=2 * args.temperature)
     Stationary(atoms)
     ZeroRotation(atoms)
 
@@ -352,13 +345,13 @@ def main():
 
     dt = args.timestep * units.fs
     md = VelocityVerlet(atoms, timestep=dt)
-    observer = nemd.make_observer(equil_steps, record_interval=50)
+    observer = nemd.make_observer(equil_steps, record_interval=50, timestep_fs=args.timestep)
     md.attach(observer, interval=1)
 
     print("Running MD...")
     md.run(args.steps)
 
-    nemd.finalize(args.steps, args.timestep)
+    nemd.finalize(prod_steps, args.timestep)
     write("CONTCAR_kappa", atoms, format="vasp")
     print("Final structure written to CONTCAR_kappa")
 

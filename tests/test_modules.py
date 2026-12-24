@@ -1728,6 +1728,86 @@ record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" i
 
 
 # ──────────────────────────────────────────────────────────────────────────────
+# 20. grace-kappa
+# ──────────────────────────────────────────────────────────────────────────────
+section("20. grace-kappa  (units, velocity exchange and bookkeeping, no potential)")
+
+kappa_check = '''
+import numpy as np
+from ase import units
+from ase.build import bulk
+from ase.md.velocitydistribution import MaxwellBoltzmannDistribution
+from vasp_grace.thermal_conductivity import MuellerPlatheNEMD
+
+a = bulk("MgO", "rocksalt", a=4.21, cubic=True).repeat((2, 2, 8))
+MaxwellBoltzmannDistribution(a, temperature_K=300, rng=np.random.default_rng(0))
+m = MuellerPlatheNEMD(a, None, n_slabs=8)
+
+# Slab temperatures are in K, and their mean over the atoms is the temperature of the crystal
+n = np.bincount(m._get_slab_ids(), minlength=8)
+assert abs(m._measure_slab_temperatures() @ n / n.sum() - a.get_temperature()) < 1e-6
+
+# An exchange keeps energy and momentum, swaps atoms of one element, and carries heat to the hot slab
+hot = m._get_slab_ids() == 4
+heat = lambda: a[hot].get_kinetic_energy()
+for _ in range(10):
+    v0, e0, p0, h0 = a.get_velocities(), a.get_kinetic_energy(), a.get_momenta().sum(0), heat()
+    gain = m._swap()
+    moved = np.flatnonzero(np.abs(a.get_velocities() - v0).max(axis=1) > 1e-12)
+    assert len(moved) == 2 and len(set(a.numbers[moved])) == 1
+    assert abs(a.get_kinetic_energy() - e0) < 1e-9 and np.abs(a.get_momenta().sum(0) - p0).max() < 1e-9
+    assert gain > 0 and abs(heat() - h0 - gain) < 1e-9
+
+# A known heat and a known slope of the temperature give the known conductivity
+z = (np.arange(8) + 0.5) / 8 * m.Lz
+m.T_slab_sum, m.T_slab_n = 300 - 2.0 * np.abs(z - m.Lz / 2), np.ones(8, dtype=int)     # 2 K/A
+m.total_ke_transferred = 5.0                                                           # eV in 10 ps
+known = 5.0 * units._e / (2 * 10e-12 * m.A * 1e-20) / 2.0e10
+assert abs(m._estimate_kappa(10.0) / known - 1) < 1e-3, (m._estimate_kappa(10.0), known)
+
+# The bookkeeping of a run: heat, time and temperature of the production phase only
+import re
+m, gains = MuellerPlatheNEMD(a, None, n_slabs=8, swap_interval=5), []
+swap = m._swap
+m._swap = lambda: gains.append((m.step, swap()))
+observe = m.make_observer(100, record_interval=10, timestep_fs=2.0)
+for k in range(400):
+    MaxwellBoltzmannDistribution(a, temperature_K=300, rng=np.random.default_rng(k))
+    observe()
+used = [g for step, g in gains if step > 100]
+assert len(gains) == 80 and m.n_swaps == len(used) == 60 and abs(m.total_ke_transferred - sum(used)) < 1e-9
+assert m.kappa_log[-1] == (400, m._estimate_kappa(300 * 2e-3))
+value = lambda name: float(re.search(name + r"[^:]*: *([\\d.]+)", open("kappa_summary.txt", encoding="utf-8").read())[1])
+assert m.finalize(300, 2.0) == m.kappa_log[-1][1]
+assert value("Production time") == 0.6 and value("Production steps") == 300 and abs(value("Mean temperature") - 300) < 10
+
+# The whole command with atoms that feel no force: nothing takes up kinetic energy, so it stays at 2T
+import sys
+from ase.calculators.calculator import Calculator, all_changes
+from ase.io import read, write
+import vasp_grace.thermal_conductivity as tc
+
+class Free(Calculator):
+    implemented_properties = ["energy", "forces"]
+    def calculate(self, atoms=None, properties=("energy",), system_changes=all_changes):
+        super().calculate(atoms, properties, system_changes)
+        self.results = {"energy": 0.0, "forces": np.zeros((len(atoms), 3))}
+
+write("POSCAR", a, format="vasp")
+tc.load_calculator = lambda name: Free()
+sys.argv = "grace-kappa --temperature 300 --steps 500 --timestep 2 --nslabs 8 --swap_interval 10".split()
+tc.main()
+assert value("Production steps") == 300 and value("Production time") == 0.6 and value("Swaps") <= 31
+assert abs(value("Mean temperature") - 600) < 60 and len(read("CONTCAR_kappa")) == len(a)
+print("OK")
+'''
+with tempfile.TemporaryDirectory() as td:
+    rc, out = run([PYTHON, "-W", "ignore", "-c", kappa_check], timeout=120, cwd=td)
+record("grace-kappa -- temperatures, energy, momentum, conductivity and time of known cases",
+       "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-600:])
+
+
+# ──────────────────────────────────────────────────────────────────────────────
 # Summary
 # ──────────────────────────────────────────────────────────────────────────────
 
