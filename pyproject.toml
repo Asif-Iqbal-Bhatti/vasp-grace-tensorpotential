@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vasp-grace"
-version = "2.0.0"
+version = "2.2.0"
 description = "GRACE Machine Learning Potentials as a drop-in VASP replacement"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 license = {text = "MIT"}
 authors = [
     {name = "Asif Iqbal Bhatti", email = "asifbhatti235@gmail.com"}
@@ -18,30 +18,29 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Chemistry",
     "Topic :: Scientific/Engineering :: Physics",
 ]
 
 dependencies = [
-    "numpy>=1.22",
-    "scipy>=1.8",
-    "ase>=3.22",
-    "matplotlib>=3.5",
-    "tensorflow>=2.10",
-    "tensorpotential>=0.5.8",
-    "elastic>=5.2",
-    "spglib>=2.0",
+    "numpy>=2.4",
+    "scipy>=1.17",
+    "ase>=3.30",
+    "matplotlib>=3.11",
+    "tensorflow>=2.21",        # tensorpotential 0.6.2 needs < 2.22
+    "tensorpotential>=0.6.2.2",
+    "elastic>=5.2.5.3",
+    "spglib>=2.8",
 ]
 
 [project.optional-dependencies]
-tda      = ["gudhi"]
-examples = ["marimo"]
-condmat  = ["phonopy>=2.20"]
-dev      = ["pytest>=7.0", "black", "pylint"]
+tda      = ["gudhi>=3.13"]
+examples = ["marimo>=0.26"]
+condmat  = ["phonopy>=4.15", "symfc>=1.9"]
+dev      = ["pytest>=9.2", "black>=26.12", "pylint>=4.2"]
 
 [project.urls]
 Homepage   = "https://github.com/Asif-Iqbal-Bhatti/vasp-grace-tensorpotential"
@@ -55,18 +54,22 @@ grace-mc               = "vasp_grace.montecarlo:main"
 grace-dislocation      = "vasp_grace.dislocation:main"
 grace-lihopping        = "vasp_grace.lihopping:main"
 grace-kappa            = "vasp_grace.thermal_conductivity:main"
+grace-neb              = "vasp_grace.neb:main"
+grace-diffusion        = "vasp_grace.diffusion:main"
+grace-check            = "vasp_grace.check:main"
 grace-topology         = "vasp_grace.condmat.topology:main"
 grace-topo-phonons     = "vasp_grace.condmat.topological_phonons:main"
 grace-phonon-berry     = "vasp_grace.condmat.phonon_berry:main"
 grace-moire            = "vasp_grace.condmat.moire:main"
 grace-symmetry         = "vasp_grace.condmat.symmetry_stability:main"
+grace-chiral-phonons   = "vasp_grace.condmat.chiral_phonons:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.black]
 line-length = 99
-target-version = ["py39"]
+target-version = ["py311"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

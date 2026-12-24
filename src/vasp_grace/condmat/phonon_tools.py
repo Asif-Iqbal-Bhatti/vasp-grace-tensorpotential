@@ -284,18 +284,13 @@ def ase_dynamical_matrix(ph, q_red):
     """
     D(q) = Σ_R Φ(0, R) exp(+2πi q·R) / √(m m') from an ASE Phonons object.
 
-    Built here from the force constants because ASE changed its own D(q): the sign
-    of the phase, whether atomic positions enter it, and the attribute names all
-    differ between releases. This is the standard sign, which phonopy also uses, in
-    the lattice-periodic gauge of PhonopyPhonons, so both backends give the same
-    sign of Berry curvature and Chern numbers.
+    Built here from the force constants because ASE's own D(q) has atomic positions
+    in the phase. This is the lattice-periodic gauge of PhonopyPhonons, with the
+    same sign as phonopy, so both backends give the same sign of Berry curvature
+    and Chern numbers.
     """
-    if hasattr(ph, "C_avNav"):         # new ASE: (atom, xyz, cell, atom, xyz)
-        fc = np.moveaxis(ph.C_avNav, 2, 0)
-        R = ph.get_lattice_vectors()
-    else:                              # old ASE: (cell, 3N, 3N)
-        fc = ph.C_N
-        R = ph.compute_lattice_vectors().T
+    fc = np.moveaxis(ph.get_force_constants(), 2, 0)    # (cell, atom, xyz, atom, xyz)
+    R = ph.get_lattice_vectors()
     m = np.repeat(ph.atoms.get_masses()[ph.indices], 3)
     phase = np.exp(2j * np.pi * (R @ np.asarray(q_red, dtype=float)))
     D = np.tensordot(phase, fc.reshape(len(R), len(m), len(m)), axes=1)

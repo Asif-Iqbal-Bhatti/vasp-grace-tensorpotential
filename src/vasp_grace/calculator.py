@@ -8,6 +8,9 @@ A model identifier is either a path to a fitted GRACE model on disk
 such as GRACE-2L-OAM (loaded with grace_fm).
 """
 
+import ctypes
+import glob
+import importlib.util
 import os
 
 os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
@@ -20,6 +23,24 @@ import warnings
 warnings.filterwarnings("ignore", category=UserWarning, module="tensorflow")
 
 DEFAULT_MODEL = "GRACE-2L-OAM"
+
+
+def _load_pip_nvjitlink():
+    """
+    Load the nvJitLink library that pip installed with TensorFlow, before TensorFlow
+    starts. Next to an older system-wide CUDA 12, TensorFlow 2.21 otherwise finds the
+    system's copy first, cannot load cuSPARSE with it, and silently runs on the CPU.
+    """
+    spec = importlib.util.find_spec("nvidia")
+    for root in (spec.submodule_search_locations or []) if spec else []:
+        for lib in glob.glob(os.path.join(root, "nvjitlink", "lib", "libnvJitLink.so.*")):
+            try:
+                ctypes.CDLL(lib, mode=ctypes.RTLD_GLOBAL)
+            except OSError:
+                pass
+
+
+_load_pip_nvjitlink()
 
 
 def available_models():

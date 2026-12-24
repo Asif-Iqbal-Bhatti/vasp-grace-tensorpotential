@@ -329,6 +329,7 @@ for script in all_scripts:
 section("7. CLI validation  (--help for all GRACE modules)")
 
 for script in ["active_learning.py", "montecarlo.py", "thermal_conductivity.py",
+               "neb.py", "diffusion.py", "check.py", "condmat/chiral_phonons.py",
                "condmat/topological_phonons.py", "condmat/phonon_berry.py"]:
     path = os.path.join(SCRIPT_DIR, script)
     rc, out = run([PYTHON, path, "--help"])
@@ -548,6 +549,36 @@ if run([PYTHON, "-c", "import phonopy"])[0] == 0:
            "pass" if rc == 0 and "OK" in out else "fail", out[-400:] if rc else "")
 else:
     record("dynamical matrix -- ASE and phonopy backends agree", "skip", "phonopy not installed")
+
+ase_phonon_check = textwrap.dedent("""
+    # Every place that drives ASE's Phonons, with EMT in place of a GRACE model, so
+    # that a change in ASE shows up without TensorFlow
+    import os, tempfile, numpy as np
+    from ase.build import bulk
+    from ase.calculators.emt import EMT
+    from vasp_grace.condmat import phonon_berry, phonon_tools, symmetry_stability as ss, topological_phonons
+    prim = bulk("Cu", a=3.6)
+    qs, freqs, modes = ss.phonons_at(prim, EMT(), 3, 0.01, tempfile.mkdtemp())
+    for module in (topological_phonons, phonon_berry):
+        os.chdir(tempfile.mkdtemp())
+        ph = module.build_phonon_object(prim, EMT(), (3, 3, 3), 0.01)
+        nu = phonon_tools.eigensystem(ph, qs[1])[0]
+        assert np.allclose(nu, freqs[1], atol=0.05), (module.__name__, nu, freqs[1])
+    # a displacement along a mode must feel the force F = -m w^2 u
+    iq = next(i for i, q in enumerate(qs) if np.allclose(q, [1/3, 0, 0]))
+    for branch in range(3):
+        sc = ss.modulated_supercell(prim, qs[iq], modes[iq, branch], 3, 0.003)
+        u = sc.positions - prim.repeat((3, 3, 3)).positions
+        sc.calc = EMT()
+        w2 = (2e12 * np.pi * freqs[iq, branch])**2 * 1.66053906660e-27 * 1e-20 / 1.602176634e-19
+        pred = -sc.get_masses()[:, None] * w2 * u
+        err = np.linalg.norm(sc.get_forces() - pred) / np.linalg.norm(pred)
+        assert err < 0.05, (branch, err)
+    print("OK")
+""")
+rc, out = run_with_src(["-c", ase_phonon_check], timeout=120)
+record("ASE phonons -- all tools build force constants, soft-mode displacement (EMT)",
+       "pass" if rc == 0 and "OK" in out else "fail", out[-400:] if rc else "")
 
 chirality_check = textwrap.dedent("""
     from ase.spacegroup import crystal
@@ -806,6 +837,221 @@ else:
     record("effective_phonons -- CoSi 100 K: space group kept, static offset at noise level, "
            "optical frequencies within 0.4 THz of harmonic",
            "pass" if rc == 0 and "OK" in out else "fail", out[-400:] if rc else "")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 12. Barriers, diffusion, physics checks, chiral phonons
+# ──────────────────────────────────────────────────────────────────────────────
+
+section("12. grace-neb, grace-diffusion, grace-check, grace-chiral-phonons")
+
+diffusion_check = textwrap.dedent("""
+    import numpy as np
+    from ase import Atoms, units
+    from vasp_grace.diffusion import mobile_displacements, analyse, arrhenius, msd_fft
+    rng = np.random.default_rng(1)
+    # FFT MSD against the definition
+    r = np.cumsum(rng.normal(size=(40, 3, 3)), axis=0)
+    direct = np.array([((r[m:] - r[:40 - m])**2).mean(axis=(0, 1)) for m in range(40)])
+    assert np.allclose(msd_fft(r), direct), "msd"
+    # independent lattice walkers, wrapped into the cell, on a drifting host: D = p a^2 / (6 dt)
+    a, p, dt, T, n = 3.0, 0.02, 0.1, 20000, 60
+    def walk(together):
+        hops = np.zeros((T, n, 3))
+        who = np.repeat(rng.random((T, 1)) < p, n, axis=1) if together else rng.random((T, n)) < p
+        ax, sg = (np.repeat(x, n, axis=1) if together else y for x, y in
+                  ((rng.integers(3, size=(T, 1)), rng.integers(3, size=(T, n))),
+                   (rng.choice([-1, 1], (T, 1)), rng.choice([-1, 1], (T, n)))))
+        np.put_along_axis(hops, ax[:, :, None], (who * sg * a)[:, :, None], axis=2)
+        return np.cumsum(hops, axis=0)
+    def frames(x):
+        L, start = 30.0, rng.random((n + 8, 3)) * 30
+        out = []
+        for t in range(0, len(x), 5):
+            pos = start + 0.002 * t
+            pos[:n] += x[t] + rng.normal(0, 0.1, (n, 3))
+            out.append(Atoms(["Li"] * n + ["S"] * 8, positions=pos, cell=[L] * 3, pbc=True)); out[-1].wrap()
+        return out
+    true = p * a**2 / (6 * dt)
+    pos, V, warn = mobile_displacements(frames(walk(False)), "Li")
+    res = analyse(pos, V, 5 * dt, 800.0)
+    print("D", res["D"], "+-", res["D_err"], "true", true, "Haven", res["haven"], "beta", res["beta"], warn)
+    assert not warn and abs(res["D"] / true - 1) < 0.05 and abs(res["D"] - true) < 4 * res["D_err"]
+    assert abs(res["D_charge"] - true) < 4 * res["D_charge_err"]
+    want = 60 / 27000e-24 * units._e**2 * res["D"] * 1e-4 / (units._k * 800)
+    assert abs(res["sigma_NE"] / want - 1) < 1e-9
+    # all ions hop together: the charge moves n times faster, Haven ratio 1/n
+    pos, V, _ = mobile_displacements(frames(walk(True)), "Li")
+    res = analyse(pos, V, 5 * dt, 800.0)
+    print("together: Haven", res["haven"], 1 / n); assert abs(res["haven"] * n - 1) < 0.05
+    # Arrhenius: known Ea, honest error bars
+    hit = 0
+    for k in range(300):
+        Ts = np.array([600, 700, 800, 1000.]); D = 50 * np.exp(-0.30 / (units.kB * Ts)); e = 0.1 * D
+        f = arrhenius(Ts, D * np.exp(rng.normal(0, 0.1, 4)), e); hit += abs(f["Ea"] - 0.30) < f["Ea_err"]
+    f = arrhenius(Ts, D, e); print("Ea", f["Ea"], "coverage", hit / 300, f["predict"](300)[0], 50 * np.exp(-0.30 / (units.kB * 300)))
+    assert abs(f["Ea"] - 0.30) < 1e-9 and 0.6 < hit / 300 < 0.9
+    # command line: three temperatures, known activation energy
+    import os, subprocess, sys, tempfile
+    from ase.io import write
+    os.chdir(tempfile.mkdtemp())
+    Ts = [600, 800, 1000]
+    for t in Ts:
+        p = 0.6 * np.exp(-0.25 / (units.kB * t))
+        write(f"XDATCAR_{t}", frames(walk(False))[:4000:2], format="vasp-xdatcar")
+    out = subprocess.run([sys.executable, "-m", "vasp_grace.diffusion", "--traj", *[f"XDATCAR_{t}" for t in Ts],
+                          "--temperature", *map(str, Ts), "--timestep", "1000"], capture_output=True, text=True)
+    print(out.stdout[-900:], out.stderr[-300:])
+    Ea, err = (float(out.stdout.split("Ea = ")[1].split()[i]) for i in (0, 2))
+    assert out.returncode == 0 and abs(Ea - 0.25) < 4 * err and err < 0.03, (Ea, err)
+    assert all(os.path.exists(f) for f in ("diffusion.dat", "diffusion.png", "diffusion_summary.txt", "msd_0_600K.dat"))
+    print("OK")
+""")
+
+neb_check = textwrap.dedent("""
+    import numpy as np, os, tempfile
+    from ase.build import bulk
+    from ase.calculators.emt import EMT
+    from ase.constraints import FixAtoms
+    from ase.optimize import LBFGS
+    from vasp_grace import neb
+    # vacancy hop in Cu: by symmetry the saddle is the midpoint
+    full = bulk("Cu", a=3.61, cubic=True).repeat(2)
+    d = full.get_distances(0, range(len(full)), mic=True); j = int(np.argsort(d)[1])
+    first = full.copy(); last = full.copy(); last.positions[j] = full.positions[0]
+    del first[0]; del last[0]
+    calc = EMT()
+    ends = [neb.relax(a, calc, 0.01, 200)[0] for a in (first, last)]
+    imgs = neb.interpolate(*ends, 5)
+    imgs, flags = neb.run_neb(imgs, calc, fmax=0.02, relax_ends=False)
+    s, e = neb.profile(imgs); b = neb.barriers(e); print(e.round(4), b, flags)
+    mid = ends[0].copy(); m = j - 1
+    mid.positions += 0.5 * neb.displacement(*ends); mid.calc = EMT(); mid.set_constraint(FixAtoms([m])); LBFGS(mid, logfile=None).run(fmax=0.005, steps=300)
+    want = mid.get_potential_energy() - ends[0].get_potential_energy(); print("symmetric midpoint", want)
+    assert all(flags.values()) and b["saddle"] == 3 and abs(b["forward"] - want) < 2e-3 and abs(b["reaction"]) < 1e-3
+    v = neb.analyse_saddle(imgs, 3, calc); print(v)
+    assert v["mover"] == m and v["n_imaginary"] == 1 and 1 < v["attempt_THz"] < 100
+    # atoms fixed in the POSCAR (selective dynamics) stay out of the vibrations
+    near = int(np.argsort(imgs[3].get_distances(m, range(len(mid)), mic=True))[1])
+    for a in imgs: a.set_constraint(FixAtoms([near]))
+    w = neb.analyse_saddle(imgs, 3, calc); print(w)
+    assert w["n_active"] == v["n_active"] - 1 and w["n_imaginary"] == 1 and 1 < w["attempt_THz"] < 100
+    for a in imgs: a.set_constraint()
+    # every atom free: 3N - 3 modes, the translations are gone
+    w = neb.analyse_saddle(imgs, 3, calc, radius=99); print(w)
+    assert w["n_active"] == 31 and w["n_imaginary"] == 1 and 1 < w["attempt_THz"] < 100
+    assert len(neb.local_frequencies(imgs[0], calc, np.arange(31))) == 90
+    assert neb.barriers([0, .3, .1, .4, 0])["minima"] == [2] and neb.barriers([0, .2, .4, .2, 0])["minima"] == []
+    # folders round trip
+    os.chdir(tempfile.mkdtemp()); neb.write_images(imgs, "."); back = neb.read_folders("."); assert len(back) == 7 and np.abs(neb.displacement(back[3], imgs[3])).max() < 1e-6
+    print("OK")
+""")
+
+tripwire_check = textwrap.dedent("""
+    import numpy as np
+    from ase.build import bulk
+    from ase.calculators.emt import EMT
+    from ase.calculators.calculator import Calculator
+    from vasp_grace.check import static_checks, nve_checks
+    atoms = bulk("Cu", a=3.61, cubic=True).repeat(2)
+    class Broken(EMT):
+        kind = None
+        def calculate(self, a, *args):
+            super().calculate(a, *args); r = self.results; n = len(a)
+            if self.kind == "sign": r["forces"] = -r["forces"]
+            if self.kind == "units": r["forces"] = r["forces"] * 23.06
+            if self.kind == "field": r["energy"] += 0.01 * a.positions[:, 0].sum(); r["forces"] = r["forces"] - [0.01, 0, 0]
+            if self.kind == "direct": r["forces"] = r["forces"] + 0.05 * np.sin(a.positions[:, [1, 2, 0]])
+            if self.kind == "stress": r["stress"] = r["stress"] * 2 + 0.01
+            if self.kind == "const": r["energy"] += 1.0
+    def failed(kind=None, **kw):
+        c = Broken(); c.kind = kind
+        return {n.split(",")[0] for n, v, lim, u in static_checks(atoms, c) + nve_checks(atoms, c, steps=200, **kw) if not v <= lim}
+    good = failed(); print("good", good); assert good == set()
+    for kind, must in dict(sign="forces = -dE/dr", units="forces = -dE/dr", field="translation", direct="work around a closed loop", stress="stress = dE/dε / V", const="extensivity").items():
+        got = failed(kind); print(kind, got); assert must in got
+    fluct = "NVE fluctuation"
+    assert failed(timestep=5) == set()
+    got = failed(timestep=25); print("25 fs", got); assert got == {fluct}       # stable, but too long
+    got = failed(timestep=60); print("60 fs", got); assert got == {"NVE energy drift", fluct}
+    print("OK")
+""")
+
+chiral_check = textwrap.dedent("""
+    import numpy as np, os, tempfile, warnings; warnings.filterwarnings("ignore")
+    os.chdir(tempfile.mkdtemp())
+    from ase import Atoms
+    from ase.build import bulk
+    from ase.calculators.emt import EMT
+    from vasp_grace.condmat.chiral_phonons import angular_momentum, bands
+    from vasp_grace.condmat.phonon_tools import phonopy_phonons
+    # one atom moving counter-clockwise about z carries +1, clockwise -1, linear 0
+    for e, want in (([1, 1j, 0], 1), ([1, -1j, 0], -1), ([1, 1, 0], 0)):
+        l = angular_momentum(np.zeros(1), np.array(e, complex)[:, None] / np.sqrt(2), [0, 0, 1])[0][0]
+        assert np.allclose(l, [0, 0, want]), (e, l)
+    # right- and left-handed three-fold helix (P3_1 21 and P3_2 21)
+    def helix(sign):
+        u = 0.27; c = 5.4
+        pos = [(u, 0, 1/3), (0, u, 2/3), (-u, -u, 0)]
+        return Atoms("Cu3", cell=[[4.2, 0, 0], [-2.1, 4.2 * np.sqrt(3) / 2, 0], [0, 0, c]], pbc=True, scaled_positions=[(x, y, sign * z) for x, y, z in pos])
+    from vasp_grace.condmat.chirality import chirality_report
+    print([chirality_report(helix(s))["sg_symbol"] for s in (1, -1)])
+    qs = [(0, 0, z) for z in (.1, .2, .3, .4)]
+    R, L = (bands(phonopy_phonons(helix(s), EMT(), (2, 2, 2), save=None), helix(s), qs) for s in (1, -1))
+    for a, b in zip(R, L):
+        print(a["nu"].round(2), a["value"].round(3), a["degeneracy"])
+        assert np.allclose(a["nu"], b["nu"], atol=1e-3) and np.allclose(a["value"], -b["value"], atol=1e-3)
+    assert max(np.abs(a["value"][a["degeneracy"] == 1]).max() for a in R) > 0.3
+    # inversion symmetry: nothing circular away from degeneracies
+    cu = bulk("Cu", a=3.61); r = bands(phonopy_phonons(cu, EMT(), (3, 3, 3), save=None), cu, [(.11, .23, .37)])[0]
+    print("Cu", r["value"]); assert np.abs(r["value"]).max() < 1e-6
+    print("OK")
+""")
+
+for name, code in [
+    ("grace-diffusion -- random walkers: D, conductivity, Haven ratio, Ea with honest error bars", diffusion_check),
+    ("grace-neb -- Cu vacancy (EMT): barrier equals the symmetric saddle, one imaginary mode", neb_check),
+    ("grace-check -- a correct potential passes, six broken ones and a bad time step fail", tripwire_check),
+]:
+    rc, out = run_with_src(["-W", "ignore", "-c", code], timeout=300)
+    record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-500:])
+
+name = "grace-chiral-phonons -- circular motion, opposite helicity in P3_121 and P3_221, none in fcc Cu"
+if run_with_src(["-c", "import phonopy"])[0] == 0:
+    rc, out = run_with_src(["-W", "ignore", "-c", chiral_check], timeout=120)
+    record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-500:])
+else:
+    record(name, "skip", "phonopy not installed")
+
+grace_tools_check = textwrap.dedent("""
+    # The same vacancy on GRACE, through the command line
+    import os, subprocess, sys, tempfile
+    from ase.build import bulk
+    os.chdir(tempfile.mkdtemp())
+    full = bulk("Cu", a=3.61, cubic=True).repeat(2)
+    j = int(full.get_distances(0, range(len(full)), mic=True).argsort()[1])
+    a, b = full.copy(), full.copy()
+    b.positions[j] = full.positions[0]
+    del a[0]; del b[0]
+    a.write("i.vasp", format="vasp"); b.write("f.vasp", format="vasp")
+    model = sys.argv[1]
+    def go(module, *args):
+        r = subprocess.run([sys.executable, "-W", "ignore", "-m", "vasp_grace." + module, "--model", model, *args],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-500:]
+        return r.stdout
+    out = go("neb", "--initial", "i.vasp", "--final", "f.vasp", "--images", "3")
+    Ea = float(out.split("Forward barrier  : ")[1].split()[0])
+    print("vacancy barrier", Ea); assert 0.6 < Ea < 0.85 and "WARNING" not in out      # 0.70 eV measured
+    print(go("check", "--poscar", "i.vasp", "--nve_steps", "100")[-300:])
+    print("OK")
+""")
+name = "GRACE: Cu vacancy barrier with grace-neb, and grace-check passes"
+if HAS_TP:
+    rc, out = run_with_src(["-W", "ignore", "-c", grace_tools_check, GRACE_MODEL], timeout=300)
+    record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-600:])
+else:
+    record(name, "skip", "tensorpotential not installed")
 
 
 # ──────────────────────────────────────────────────────────────────────────────

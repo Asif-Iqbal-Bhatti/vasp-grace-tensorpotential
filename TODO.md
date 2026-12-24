@@ -86,5 +86,5 @@ CoSi, GRACE-2L-OAM:
 ## Practical notes
 
 - **One GPU (laptop):** run GRACE jobs one after another, not in parallel. Parallel runs compete for the single GPU and the CPU, and every job is slower. On the HPC, submit independent runs as separate jobs (one GPU each) at the same time.
-- **Sofia HPC (H200):** GRACE-2L-OAM takes 14.9 ms per force call for 216 atoms (laptop: 47 ms), GRACE-2L-OMAT-large-ft-AM-fp64 19.8 ms. A 3-temperature Weyl run with 150 snapshots takes 18 min. Job scripts in `validation/` show the partition rules (24 CPUs per GPU; conda's `bin` on PATH, since batch jobs do not activate it). `symfc` is needed for `--temperature` and is not in `pyproject.toml`.
+- **Sofia HPC (H200):** GRACE-2L-OAM takes 14.9 ms per force call for 216 atoms (laptop: 47 ms), GRACE-2L-OMAT-large-ft-AM-fp64 19.8 ms. A 3-temperature Weyl run with 150 snapshots takes 18 min. Job scripts in `validation/` show the partition rules (24 CPUs per GPU; conda's `bin` on PATH, since batch jobs do not activate it). `symfc` is needed for `--temperature` (in the `condmat` extra).
 - `TF_FORCE_GPU_ALLOW_GROWTH` is set in `calculator.py`, so a job no longer reserves all GPU memory. CPU-bound parts (Chern numbers, node search) still use all cores through numpy.

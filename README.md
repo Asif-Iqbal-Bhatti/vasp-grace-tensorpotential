@@ -7,9 +7,9 @@
 
 # vasp-grace-tensorpotential
 
-[![Python](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/python-3.11%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.0.0-blue)](pyproject.toml)
+[![Version](https://img.shields.io/badge/version-2.2.0-blue)](pyproject.toml)
 [![Website](https://img.shields.io/badge/docs-website-0b7285)](https://asif-iqbal-bhatti.github.io/vasp-grace-tensorpotential/)
 
 **Run your VASP inputs on a GRACE machine-learning potential, then study defects, ion transport and topological phonons with the same model.**
@@ -25,20 +25,24 @@ vasp-grace reads `POSCAR` and `INCAR`, computes energies, forces and stresses wi
 | I want to… | Command | More |
 |---|---|---|
 | Run my VASP inputs (relax, MD, phonons, elastic constants) on a potential | `vasp-grace` | [VASP drop-in](#vasp-drop-in) |
+| Check that a model is physically consistent on my structure before a long run | `grace-check` | [Physics checks](#physics-checks-before-a-long-run) |
 | Find structures the model has not seen, to label with DFT | `grace-active-learning` | [Uncertainty](#uncertainty-when-to-trust-the-model) |
 | Sample site disorder or swaps with Monte Carlo | `grace-mc` | [Uncertainty](#uncertainty-when-to-trust-the-model) |
 | Build an edge, screw or mixed dislocation | `grace-dislocation` | [Dislocations](#dislocations) |
-| Find ion hops and an activation energy from MD | `grace-lihopping` | `--help` |
+| Compute a migration barrier with climbing-image NEB | `grace-neb` | [Barriers and diffusion](#barriers-and-diffusion) |
+| Get diffusion coefficients, ionic conductivity and an activation energy from MD, with error bars | `grace-diffusion` | [Barriers and diffusion](#barriers-and-diffusion) |
+| Find single ion hops and the hop network in MD | `grace-lihopping` | `--help` |
 | Compute lattice thermal conductivity | `grace-kappa` | `--help` |
 | Know whether a crystal can be a band insulator, and whether that survives soft phonons and temperature | `grace-symmetry` | [Symmetry and chirality](#band-insulator-verdict-and-chirality) |
 | Find phonon Weyl points and their topological charges | `grace-topo-phonons` | [Phonon Weyl points](#phonon-weyl-points) |
 | Compute phonon Zak phases and Berry curvature | `grace-phonon-berry` | [Phonon Weyl points](#phonon-weyl-points) |
+| Find circular (chiral) phonons and their handedness | `grace-chiral-phonons` | [Chiral phonons](#chiral-phonons) |
 | Follow phonon nodes and their charges with temperature | `grace-topo-phonons --temperature` | [Phonon nodes versus temperature](#phonon-nodes-versus-temperature) |
 | Follow phonon nodes under pressure or strain, or check them across GRACE models | `grace-topo-phonons --pressure`, `--strain`, `--committee` | [Pressure, strain, models](#phonon-nodes-under-pressure-strain-and-across-models) |
 | Fingerprint a structure without using symmetry (grain boundaries, amorphous regions) | `grace-topology` | `--help` |
 | Build a twisted bilayer at a commensurate angle | `grace-moire` | `--help` |
 
-Every command takes `--model` (any GRACE model, see [Choosing a model](#choosing-a-grace-model)) and `--help`.
+Every command has `--help`. Those that evaluate a potential take `--model` (any GRACE model, see [Choosing a model](#choosing-a-grace-model)).
 
 ---
 
@@ -54,7 +58,7 @@ Optional extras, installed the same way (`pip install -e ".[condmat]"`):
 
 | Extra | Adds | Needed for |
 |---|---|---|
-| `condmat` | [phonopy](https://phonopy.github.io/phonopy/) | symmetrized force constants in the phonon topology tools |
+| `condmat` | [phonopy](https://phonopy.github.io/phonopy/), [symfc](https://github.com/symfc/symfc) | symmetrized force constants in the phonon topology tools; `grace-topo-phonons --temperature` |
 | `tda` | gudhi | full β₁/β₂ persistent homology in `grace-topology` |
 | `examples` | marimo | the interactive notebook |
 | `dev` | pytest, black, pylint | development |
@@ -109,9 +113,10 @@ POSCAR + INCAR ──► vasp-grace ──► OUTCAR · CONTCAR · XDATCAR · EL
  Structure and     Ion dynamics            Condensed matter (condmat/)
  uncertainty       and transport           ─────────────────────────────
  ───────────────   ──────────────          grace-symmetry      verdict, chirality
- active-learning   lihopping               grace-topo-phonons  Weyl points, charges
- mc                kappa                   grace-phonon-berry  Zak phase, curvature
- dislocation                               grace-topology      persistent homology
+ check             neb                     grace-topo-phonons  Weyl points, charges
+ active-learning   diffusion               grace-phonon-berry  Zak phase, curvature
+ mc                lihopping               grace-chiral-phonons  angular momentum
+ dislocation       kappa                   grace-topology      persistent homology
                                            grace-moire         twisted bilayers
 ```
 
@@ -206,6 +211,54 @@ Phonons displace the `POSCAR` you give, so provide a supercell for a supercell p
 
 ---
 
+## Physics checks before a long run
+
+```bash
+grace-check --poscar POSCAR --timestep 2 --temperature 800
+```
+
+A simulation can finish, look plausible and still be wrong. `grace-check` tests relations that every correct potential must obey, on your own structure: no change under translation, rotation or reordering of the atoms; zero net force; forces and stress that are the derivatives of the energy; no work around a closed loop; the same energy per atom in a doubled cell; and, in MD with your time step, a total energy that neither drifts nor fluctuates by more than 5 % of the kinetic-energy fluctuation. That last limit finds a time step that is too long before the run blows up: for a Li argyrodite with BH₄ groups at 300 K, 2 fs passes and 3 fs fails. It writes `check_report.txt` and returns exit code 1 on a failure, so a job script can stop there.
+
+It tests consistency, not accuracy. For accuracy, compare with DFT or use the [uncertainty](#uncertainty-when-to-trust-the-model). The checks come from [Physics Tripwires](https://github.com/Asif-Iqbal-Bhatti/Catalyst_Fund_Physics_Tripwires).
+
+---
+
+## Barriers and diffusion
+
+### Migration barriers
+
+```bash
+grace-neb --initial POSCAR_i --final POSCAR_f --images 5 --saddle    # barrier, saddle check, hop rate
+grace-neb --folders . --committee GRACE-1L-OAM                       # start from VASP folders 00/ 01/ ...
+```
+
+`grace-neb` relaxes both endpoints, interpolates the path (IDPP), and converges a climbing-image NEB at fixed cell. It reports the forward and reverse barrier and warns when the path holds more than one hop or has no saddle. `--saddle` checks for exactly one imaginary mode and gives the Vineyard attempt frequency and hop rate. `--committee` recomputes the energies of the same path with other models, and `--calm` flags images outside the training data. The relaxed images are written to `neb_images/00, 01, ...`, ready to start a VASP NEB.
+
+For a vacancy in a 32-site Cu cell, `GRACE-2L-OAM` gives 0.746 eV with one imaginary mode, and `GRACE-1L-OAM` 0.736 eV on the same path. The measured migration energy is about 0.70 eV.
+
+### Diffusion and ionic conductivity
+
+```bash
+grace-diffusion --traj 600K/XDATCAR 800K/XDATCAR 1000K/XDATCAR --temperature 600 800 1000 \
+                --species Li --timestep 2.0 --extrapolate 300
+```
+
+This gives the tracer diffusion coefficient, the ionic conductivity from the collective motion of the ions and from Nernst–Einstein, the Haven ratio, and with three or more temperatures the activation energy and the extrapolated conductivity.
+
+<details>
+<summary>Method, error bars and limits</summary>
+
+- **MSD** averaged over all time origins, relative to the centre of mass of the host atoms, with unwrapped positions. The slope is fitted between 10 and 50 % of a block (`--fit_window`).
+- **Error bars** are standard errors over independent blocks (`--blocks`, default 4) and enter the Arrhenius fit as weights.
+- **Warnings** when D is below twice its error, when the ions move less than a hop in the fit window, or when the MSD is not linear in time. A few picoseconds of MD usually give all three.
+- **Collective diffusion** averages over one quantity instead of over all ions, so it needs much longer runs than D*. When it is not resolved, use the Nernst–Einstein value.
+- `--timestep` is the time between saved frames. The cell must be fixed (NVT or NVE).
+- **Tests:** random walkers with a known D, conductivity and activation energy; ions that all move together give the exact Haven ratio 1/N.
+
+</details>
+
+---
+
 ## Dislocations
 
 ```bash
@@ -285,6 +338,28 @@ grace-phonon-berry --poscar POSCAR --curvature                       # Berry cur
 
 </details>
 
+### Chiral phonons
+
+```bash
+grace-chiral-phonons --poscar POSCAR --path GA --supercell 2 2 6     # helicity along Γ–A
+grace-chiral-phonons --poscar POSCAR --q 0 0 0.25                    # every mode at one q
+```
+
+In a circular phonon the atoms orbit instead of oscillating along a line. `grace-chiral-phonons` computes the phonon angular momentum of every mode (Zhang and Niu, 2014 and 2015), in units of ħ, and plots the bands coloured by their helicity: the angular momentum along the propagation direction. The two mirror images of a chiral crystal have the same frequencies and opposite helicity.
+
+For α-quartz with `GRACE-2L-OAM`, the mode at 3.0 THz and q = (0, 0, 0.275) has helicity +0.97 in P3₂21; the modes of P3₁21 have the opposite sign.
+
+<img src="docs/assets/chiral_quartz.png" alt="Phonon bands of alpha-quartz from Gamma to A, coloured by helicity" width="520">
+
+<details>
+<summary>Limits</summary>
+
+- **Supercell:** two-layer GRACE models couple atoms up to about 12 Å apart, so use many cells along the path. Quartz shows false imaginary modes between Γ and A with 3×3×3 and none with 2×2×6. The tool recognises this case and says so.
+- **Degenerate modes** can be combined freely, so only non-degenerate modes are ranked. Degenerate pairs with ±h also occur in crystals that are not chiral.
+- **Polar crystals:** there is no LO–TO splitting, because the potential has no Born charges.
+
+</details>
+
 ### Phonon nodes versus temperature
 
 ```bash
@@ -294,7 +369,7 @@ grace-topo-phonons --poscar POSCAR --search 16 --bands 3 3 \
     --temperature 100 300 600                            # follow every Weyl point found
 ```
 
-`--temperature` replaces the harmonic force constants by effective ones fitted from GRACE molecular dynamics at each T, the idea of the temperature-dependent effective potential (TDEP) method of Hellman et al., Phys. Rev. B 87, 104111 (2013); the fit is done by phonopy with [symfc](https://github.com/symfc/symfc) (A. Seko and A. Togo, Phys. Rev. B 110, 214302 (2024)). Every node is then followed from 0 K, its charge recomputed, and annihilation, merging and new nodes are reported. Results go to `weyl_trajectories.dat`, `phonon_topo_vs_T.txt`, `phonon_nodes_T<T>.dat` and `weyl_nodes_vs_T.png`. symfc is not installed with vasp-grace: `pip install symfc`.
+`--temperature` replaces the harmonic force constants by effective ones fitted from GRACE molecular dynamics at each T, the idea of the temperature-dependent effective potential (TDEP) method of Hellman et al., Phys. Rev. B 87, 104111 (2013); the fit is done by phonopy with [symfc](https://github.com/symfc/symfc) (A. Seko and A. Togo, Phys. Rev. B 110, 214302 (2024)). Every node is then followed from 0 K, its charge recomputed, and annihilation, merging and new nodes are reported. Results go to `weyl_trajectories.dat`, `phonon_topo_vs_T.txt`, `phonon_nodes_T<T>.dat` and `weyl_nodes_vs_T.png`. phonopy and symfc come with the `condmat` extra.
 
 <details>
 <summary>Method, checks and limits</summary>
@@ -354,7 +429,6 @@ New to topology in condensed matter? These cover the ideas behind the condensed-
 ## Roadmap
 
 - **Phonon surface states** from surface Green's functions.
-- **Chiral phonons**: phonon angular momentum and circular polarisation.
 - **Allen–Dynes T<sub>c</sub> helper** combining DFT α²F(ω) or λ with GRACE phonons.
 
 Suggestions and pull requests are welcome in the [issue tracker](https://github.com/Asif-Iqbal-Bhatti/vasp-grace-tensorpotential/issues).
@@ -371,16 +445,21 @@ vasp-grace-tensorpotential/
 ├── src/vasp_grace/
 │   ├── calculator.py           shared GRACE model loader, CALM uncertainty
 │   ├── main.py                 vasp-grace (VASP drop-in)
+│   ├── check.py                grace-check
 │   ├── active_learning.py      grace-active-learning
 │   ├── montecarlo.py           grace-mc
 │   ├── dislocation.py          grace-dislocation
+│   ├── neb.py                  grace-neb
+│   ├── diffusion.py            grace-diffusion
 │   ├── lihopping.py            grace-lihopping
 │   ├── thermal_conductivity.py grace-kappa
 │   └── condmat/
 │       ├── symmetry_stability.py   grace-symmetry
+│       ├── filling.py             band-insulator filling rule
 │       ├── chirality.py
 │       ├── topological_phonons.py  grace-topo-phonons
 │       ├── phonon_berry.py         grace-phonon-berry
+│       ├── chiral_phonons.py       grace-chiral-phonons
 │       ├── phonon_tools.py         eigen-solver, Chern numbers, node search, phonopy backend
 │       ├── topology.py             grace-topology
 │       └── moire.py                grace-moire
@@ -395,6 +474,8 @@ vasp-grace-tensorpotential/
 python tests/test_modules.py
 ```
 
+The tests that need no GRACE model also run on GitHub for every push, with the oldest supported dependencies and with the newest.
+
 The suite checks every module's syntax and `--help`, runs the structure-only tools, and with `tensorpotential` installed runs GRACE end to end, including analytic Chern-number models and CoSi phonon topology.
 
 ---
@@ -407,7 +488,7 @@ The suite checks every module's syntax and `--help`, runs the structure-only too
   title  = {{vasp-grace-tensorpotential}: A Python toolkit interfacing GRACE machine learning interatomic potentials with VASP workflows for solid-state dynamics, defect analysis, and topological phonon characterisation},
   year   = {2026},
   url    = {https://github.com/Asif-Iqbal-Bhatti/vasp-grace-tensorpotential},
-  note   = {Version 2.0.0}
+  note   = {Version 2.2.0}
 }
 ```
 
@@ -421,6 +502,8 @@ The suite checks every module's syntax and `--help`, runs the structure-only too
 - Fukui, T., Hatsugai, Y. & Suzuki, H. Chern numbers in discretized Brillouin zone. *J. Phys. Soc. Jpn.* **74**, 1674 (2005). https://doi.org/10.1143/JPSJ.74.1674 (Chern numbers)
 - Watanabe, H., Po, H. C., Zaletel, M. P. & Vishwanath, A. Filling-enforced gaplessness in band structures of the 230 space groups. *Phys. Rev. Lett.* **117**, 096404 (2016). https://doi.org/10.1103/PhysRevLett.117.096404 (`grace-symmetry`)
 - Müller-Plathe, F. A simple nonequilibrium molecular dynamics method for calculating the thermal conductivity. *J. Chem. Phys.* **106**, 6082 (1997). https://doi.org/10.1063/1.473271 (`grace-kappa`)
+- Henkelman, G., Uberuaga, B. P. & Jónsson, H. A climbing image nudged elastic band method for finding saddle points and minimum energy paths. *J. Chem. Phys.* **113**, 9901 (2000). https://doi.org/10.1063/1.1329672 (`grace-neb`)
+- Zhang, L. & Niu, Q. Angular momentum of phonons and the Einstein–de Haas effect. *Phys. Rev. Lett.* **112**, 085503 (2014). https://doi.org/10.1103/PhysRevLett.112.085503 (`grace-chiral-phonons`)
 
 </details>
 
