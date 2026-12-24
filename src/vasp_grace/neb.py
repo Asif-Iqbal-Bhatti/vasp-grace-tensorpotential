@@ -250,7 +250,8 @@ def main():
     p.add_argument("--final", help="POSCAR of the final state (same atom order and cell).")
     p.add_argument("--folders", metavar="DIR", help="Read the path from VASP NEB folders DIR/00, DIR/01, ...")
     p.add_argument("--images", type=int, default=5, help="Images between the endpoints (default: 5).")
-    p.add_argument("--interpolation", choices=("idpp", "linear"), default="idpp")
+    p.add_argument("--interpolation", choices=("idpp", "linear"), default="idpp",
+                   help="First guess of the path between the endpoints (default: idpp).")
     p.add_argument("--model", default=DEFAULT_MODEL, help=f"GRACE model (default: {DEFAULT_MODEL}).")
     p.add_argument("--fmax", type=float, default=0.03, help="Force criterion in eV/Å (default: 0.03).")
     p.add_argument("--steps", type=int, default=500, help="Most steps per stage (default: 500).")

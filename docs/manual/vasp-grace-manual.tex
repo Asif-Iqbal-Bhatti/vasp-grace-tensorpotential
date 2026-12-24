@@ -1,0 +1,1382 @@
+% !TEX program = lualatex
+% Manual of vasp-grace.
+%   Build:          latexmk -lualatex vasp-grace-manual.tex       (Times New Roman)
+%   Option tables:  python options.py                             (writes options.tex)
+% pdflatex works too, but it cannot load Times New Roman and takes a look-alike.
+\documentclass[11pt,a4paper,openany]{report}
+\usepackage[a4paper,left=2.4cm,right=2.4cm,top=2.6cm,bottom=2.4cm,headheight=15pt]{geometry}
+\usepackage{amsmath,amssymb,iftex,booktabs,tabularx,longtable,array,enumitem,titlesec,titletoc,fancyhdr,xcolor,graphicx,listings,caption,float,needspace}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage{mathptmx,tgtermes}
+  \renewcommand{\ttdefault}{lmtt}
+  \renewcommand{\sfdefault}{\rmdefault}
+  \newcommand{\vect}[1]{\boldsymbol{#1}}
+\else
+  \usepackage{fontspec,unicode-math}
+  \IfFontExistsTF{Times New Roman}{\setmainfont{Times New Roman}\setsansfont{Times New Roman}}{%
+    \setmainfont{texgyretermes}[Extension=.otf,UprightFont=*-regular,BoldFont=*-bold,ItalicFont=*-italic,BoldItalicFont=*-bolditalic]
+    \setsansfont{texgyretermes}[Extension=.otf,UprightFont=*-regular,BoldFont=*-bold,ItalicFont=*-italic,BoldItalicFont=*-bolditalic]}
+  \setmathfont{texgyretermes-math.otf}
+  \setmathfont{texgyretermes-math.otf}[version=bold]
+  \setmonofont{lmmono10-regular.otf}[BoldFont=lmmonolt10-bold.otf,ItalicFont=lmmono10-italic.otf]
+  \newcommand{\vect}[1]{\symbfit{#1}}
+\fi
+\usepackage{microtype}
+\DeclareMicrotypeSet[protrusion]{text}{encoding=*,family={rm*,sf*}}
+\UseMicrotypeSet[protrusion]{text}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,shapes.misc,fit,backgrounds,calc}
+\usepackage[most]{tcolorbox}
+\usepackage{hyperref}
+\graphicspath{{../assets/}{./}}
+
+\newcommand{\version}{2.3.0}
+\newcommand{\repo}{https://github.com/Asif-Iqbal-Bhatti/vasp-grace-tensorpotential}
+\hypersetup{colorlinks=true,linkcolor=teal,citecolor=teal,urlcolor=teal,pdftitle={vasp-grace \version: user and code manual},
+  pdfauthor={Asif Iqbal Bhatti},pdfsubject={Commands, workflows and code of the vasp-grace toolkit},bookmarksnumbered=true}
+
+% ── Look ─────────────────────────────────────────────────────────────────────
+\definecolor{ink}{HTML}{1F2933}
+\definecolor{teal}{HTML}{0B7285}
+\definecolor{tealbg}{HTML}{E3F1F4}
+\definecolor{amber}{HTML}{9A5B00}
+\definecolor{amberbg}{HTML}{FCF1DC}
+\definecolor{filebg}{HTML}{F1F3F5}
+\definecolor{fileline}{HTML}{6C757D}
+\definecolor{stopred}{HTML}{A61E1E}
+\color{ink}
+\ifPDFTeX\DisableLigatures[-]{encoding=T1,family=tt*}\fi   % keep -- in options
+
+\titleformat{\chapter}[display]{\bfseries}{\Large\color{teal}\chaptertitlename\ \thechapter}{4pt}{\huge}[\vspace{5pt}{\color{teal}\titlerule[1pt]}]
+\titlespacing*{\chapter}{0pt}{-24pt}{14pt}
+\titleformat{\section}{\Large\bfseries}{\color{teal}\thesection}{0.7em}{}
+\titleformat{\subsection}{\large\bfseries}{\color{teal}\thesubsection}{0.6em}{}
+\titlespacing*{\section}{0pt}{3ex plus .8ex}{1ex}
+\titlespacing*{\subsection}{0pt}{2.2ex plus .5ex}{.6ex}
+\setcounter{tocdepth}{1}
+\titlecontents{chapter}[1.6em]{\addvspace{7pt}\bfseries}{\contentslabel{1.6em}}{}{\titlerule*[.6pc]{}\contentspage}
+\titlecontents{section}[4.1em]{}{\contentslabel{2.5em}}{}{\titlerule*[.6pc]{.}\contentspage}
+\titlecontents{figure}[2.4em]{}{\contentslabel{2.4em}}{}{\titlerule*[.6pc]{.}\contentspage}
+\emergencystretch=3em
+\setlength{\parindent}{0pt}\setlength{\parskip}{.55em plus .1em}
+\setlist{itemsep=.25em,topsep=.3em,leftmargin=1.5em}
+\captionsetup{font=small,labelfont=bf,labelsep=period,skip=7pt}
+\pagestyle{fancy}\fancyhf{}
+\renewcommand{\headrulewidth}{.4pt}\renewcommand{\headrule}{{\color{ink!30}\hrule height \headrulewidth}}
+\renewcommand{\chaptermark}[1]{\markboth{\thechapter\quad #1}{}}
+\fancyhead[L]{\small\color{fileline}\leftmark}\fancyhead[R]{\small\color{fileline}vasp-grace \version}
+\fancyfoot[C]{\small\thepage}
+\fancypagestyle{plain}{\fancyhf{}\renewcommand{\headrulewidth}{0pt}\fancyfoot[C]{\small\thepage}}
+\renewcommand{\topfraction}{.9}\renewcommand{\bottomfraction}{.8}\renewcommand{\textfraction}{.08}\renewcommand{\floatpagefraction}{.8}
+\AtBeginDocument{\abovedisplayshortskip=6pt plus 2pt\belowdisplayshortskip=6pt plus 2pt}
+\renewcommand{\arraystretch}{1.12}
+\renewcommand{\bibname}{References}
+
+\lstset{basicstyle=\ttfamily\small,backgroundcolor=\color{filebg},frame=none,framesep=6pt,xleftmargin=6pt,xrightmargin=6pt,
+  columns=fullflexible,keepspaces=true,showstringspaces=false,aboveskip=.7em,belowskip=.5em}
+\newtcolorbox{notebox}[1][Note]{enhanced,breakable,colback=tealbg!45,colframe=teal!45,boxrule=.4pt,arc=1.5pt,left=8pt,right=8pt,top=5pt,bottom=5pt,
+  before upper={\textbf{\color{teal}#1.}\ \parskip=.4em},before skip=9pt,after skip=9pt}
+\newtcolorbox{warnbox}[1][Important]{enhanced,breakable,colback=amberbg!55,colframe=amber!50,boxrule=.4pt,arc=1.5pt,left=8pt,right=8pt,top=5pt,bottom=5pt,
+  before upper={\textbf{\color{amber}#1.}\ \parskip=.4em},before skip=9pt,after skip=9pt}
+
+% ── Names ────────────────────────────────────────────────────────────────────
+\newcommand{\cmd}[1]{\texttt{#1}}                % a command
+\newcommand{\fn}[1]{\texttt{\detokenize{#1}}}    % a function or class
+\ExplSyntaxOn
+\NewDocumentCommand{\longfn}{m}{\tl_set:Nn\l_tmpa_tl{#1}\regex_replace_all:nnN{\cD.}{\c{_}\c{allowbreak}}\l_tmpa_tl\texttt{\tl_use:N\l_tmpa_tl}}
+\ExplSyntaxOff
+\newcommand{\file}[1]{\texttt{\detokenize{#1}}}  % a file that is read or written
+\newcommand{\module}[1]{\texttt{\detokenize{#1}}}% a source file
+\newcommand{\opt}[1]{\texttt{\detokenize{#1}}}   % an option
+\newcommand{\incar}[1]{\texttt{\detokenize{#1}}} % an INCAR tag
+\newcommand{\mdl}[1]{\texttt{#1}}                % a GRACE model
+
+% ── Diagrams ─────────────────────────────────────────────────────────────────
+\tikzset{
+  every picture/.style={font=\footnotesize,>={Stealth[length=2.1mm]},line width=.55pt,node distance=6mm and 8mm},
+  act/.style={draw=teal,fill=tealbg,rounded corners=2pt,align=center,inner sep=5pt,minimum height=8mm},
+  key/.style={act,fill=teal,text=white,font=\footnotesize\bfseries},
+  ask/.style={draw=amber,fill=amberbg,chamfered rectangle,chamfered rectangle xsep=4pt,align=center,inner sep=4pt,minimum height=8mm},
+  data/.style={draw=fileline,fill=filebg,align=center,inner sep=5pt,minimum height=7mm,font=\ttfamily\scriptsize},
+  bad/.style={draw=stopred,text=stopred,fill=white,rounded corners=2pt,align=center,inner sep=5pt,minimum height=8mm},
+  note/.style={align=left,font=\scriptsize,text=ink!80},
+  every node/.append style={execute at begin node={\hyphenpenalty=10000\exhyphenpenalty=10000}},
+  go/.style={->,draw=ink!75},
+  back/.style={->,draw=ink!75,dashed},
+  lab/.style={font=\scriptsize,fill=white,inner sep=1.5pt,text=ink},
+}
+% The workflow of a tool: \flow{input}{step}{function}{step}{function}{step}{function}{output}
+\newcommand{\flow}[8]{%
+  \begin{center}\begin{tikzpicture}[node distance=3.1mm,every node/.append style={minimum height=15mm}]
+    \node[data,text width=2.0cm] (a) {#1};
+    \node[act,text width=2.7cm,right=of a] (b) {#2\\[2pt]{\scriptsize\color{teal}\longfn{#3}}};
+    \node[act,text width=2.7cm,right=of b] (c) {#4\\[2pt]{\scriptsize\color{teal}\longfn{#5}}};
+    \node[act,text width=2.7cm,right=of c] (d) {#6\\[2pt]{\scriptsize\color{teal}\longfn{#7}}};
+    \node[data,text width=2.8cm,inner xsep=2pt,right=of d] (e) {#8};
+    \draw[go] (a)--(b); \draw[go] (b)--(c); \draw[go] (c)--(d); \draw[go] (d)--(e);
+  \end{tikzpicture}\end{center}\vspace{-4pt}}
+
+% ── A tool ───────────────────────────────────────────────────────────────────
+% \tool{command}{short title}{one-sentence purpose}
+\newcommand{\tool}[3]{\needspace{16\baselineskip}%
+  \section[\texorpdfstring{\texttt{#1}\quad #2}{#1: #2}]{\texorpdfstring{\texttt{#1}\quad{\normalfont\large #2}}{#1: #2}}\label{#1}%
+  #3}
+% \facts{reads}{writes}{model}{source}{command}
+\newcommand{\facts}[5]{\par\smallskip{\small\begin{tabularx}{\linewidth}{@{}>{\bfseries}l@{\quad}>{\raggedright\arraybackslash}X@{}}\toprule
+  Reads & #1 \\ Writes & #2 \\ Model & #3 \\ Source & #4; all options: page~\pageref{opt:#5} \\\bottomrule\end{tabularx}}\par\smallskip}
+\newcommand{\runin}[1]{\textbf{#1.}}
+% The option tables in options.tex; a table is never split
+\newenvironment{options}[1]{\par\addvspace{12pt}\noindent\begin{minipage}{\linewidth}\phantomsection\label{opt:#1}{\large\bfseries\texttt{#1}}\par\smallskip
+  \footnotesize\renewcommand{\arraystretch}{1.05}%
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}p{4.0cm}>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}p{8.3cm}@{}}\toprule
+  Option & Default & Meaning \\\midrule}{\bottomrule\end{tabular}\end{minipage}\par}
+
+\begin{document}
+% ─────────────────────────────────────────────────────────────────────────────
+\begin{titlepage}
+\centering
+\vspace*{2.2cm}
+\begin{tikzpicture}[scale=.105,yscale=-1,line cap=round,line join=round]
+  \foreach \x in {16,32,48} {\draw[ink!28,line width=1.5pt] (\x,16)--(\x,48); \draw[ink!28,line width=1.5pt] (16,\x)--(48,\x);}
+  \draw[teal,line width=4pt] (16,48)--(32,48)--(32,32)--(48,32)--(48,16);
+  \foreach \x/\y in {16/16,32/16,16/32,48/48} \fill[ink] (\x,\y) circle (3.4);
+  \foreach \x/\y in {48/16,32/32,48/32,16/48,32/48} \fill[teal] (\x,\y) circle (4.2);
+\end{tikzpicture}
+
+\vspace{1.4cm}
+{\fontsize{44}{50}\selectfont\bfseries vasp-grace\par}
+\vspace{.5cm}
+{\LARGE User and code manual\par}
+\vspace{.9cm}
+{\color{teal}\rule{5cm}{1pt}\par}
+\vspace{.9cm}
+{\large VASP-style calculations, phonons, diffusion and more\\[2pt] with GRACE machine-learning potentials\par}
+\vfill
+{\large Version \version\\[4pt] December 2026\par}
+\vspace{1.2cm}
+{\Large Asif Iqbal Bhatti\par}
+\vspace{.5cm}
+{\small\url{\repo}\par}
+\vspace{1cm}
+\end{titlepage}
+
+\pagenumbering{roman}\setcounter{page}{2}
+\thispagestyle{plain}
+{\Large\bfseries About this manual\par}\medskip
+This manual describes vasp-grace \version: how to install it, how to run it, what every command does, and how the code works inside. Chapters \ref{ch:intro} to \ref{ch:start} are for everyone. Chapters \ref{ch:trust} to \ref{ch:light} describe one command per section, always in the same order: purpose, example, files, workflow, method, limits. The appendices list all \texttt{INCAR} tags, options and output files.
+
+\subsection*{Colours and typefaces}
+\begin{center}
+\begin{tikzpicture}[node distance=5mm]
+  \node[data] (a) {file or input}; \node[act,right=of a] (b) {step of the program}; \node[ask,right=of b] (c) {decision};
+  \node[key,right=of c] (d) {central part}; \node[bad,right=of d] (e) {stops here};
+\end{tikzpicture}
+\end{center}
+Commands, options, files and functions are set in \texttt{this typeface}. The name under a step in a workflow is the function in the code that does it.
+
+\subsection*{How to cite}
+If vasp-grace helped your work, please cite the software and the GRACE paper:
+\begin{itemize}
+\item A.~I.~Bhatti, \emph{vasp-grace: run VASP inputs on GRACE machine-learning potentials}, version \version{} (2026), \url{\repo}.
+\item A.~Bochkarev, Y.~Lysogorskiy, R.~Drautz, Phys.\ Rev.\ X \textbf{14}, 021036 (2024) \cite{grace}.
+\end{itemize}
+Each tool also rests on published methods. They are cited in its section.
+
+\subsection*{Licence}
+The code is released under the MIT licence, without warranty. The GRACE models are separate works with their own terms: the published ones are under the Academic Software License. Read it before commercial use. VASP is a product of the VASP Software GmbH. vasp-grace contains no part of it and needs no VASP licence; it only reads and writes files in the same format.
+
+\clearpage
+{\hypersetup{linkcolor=ink}\setlength{\parskip}{1pt}\tableofcontents
+\clearpage
+\listoffigures}
+\addcontentsline{toc}{chapter}{List of figures}
+
+\clearpage
+\pagenumbering{arabic}
+% ═════════════════════════════════════════════════════════════════════════════
+\chapter{Introduction}\label{ch:intro}
+
+\section{What vasp-grace does}
+
+A DFT calculation is slow because it solves for the electrons at every step. GRACE is a machine-learning potential that has learned the resulting energies and forces from millions of DFT calculations and returns them directly \cite{grace}. Everything else in a simulation, such as moving the atoms, finding a barrier or computing vibrations, needs only these numbers.
+
+vasp-grace is the layer between your files and the potential. It has one main program and 21 tools:
+
+\begin{itemize}
+\item \cmd{vasp-grace} reads a \file{POSCAR} and an \file{INCAR} and writes \file{OUTCAR} and \file{CONTCAR}, as VASP does.
+\item Each tool answers one question, for example how fast ions move, or whether a crystal is stable, and starts from the same structure files.
+\end{itemize}
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=11mm and 16mm]
+  \node[key,text width=5.4cm,minimum height=11mm] (main) {vasp-grace\\\normalfont\scriptsize works like VASP};
+  \node[key,below=of main,text width=5.4cm,minimum height=13mm] (g) {GRACE potential\\\normalfont\scriptsize loaded by \texttt{load\_calculator}, runs on GPU or CPU};
+  \node[key,below=of g,text width=5.4cm,minimum height=11mm] (tools) {21 tools\\\normalfont\scriptsize one question each};
+  \node[data,left=of main,text width=2.6cm] (i1) {POSCAR\\INCAR};
+  \node[data,left=of tools,text width=2.6cm] (i2) {POSCAR, XDATCAR,\\vasprun.xml, \ldots};
+  \node[data,right=of main,text width=2.6cm] (o1) {OUTCAR, CONTCAR,\\XDATCAR};
+  \node[data,right=of tools,text width=2.6cm] (o2) {tables, plots,\\summaries};
+  \draw[go] (i1)--(main); \draw[go] (i2)--(tools); \draw[go] (main)--(o1); \draw[go] (tools)--(o2);
+  \draw[go] ([xshift=-12mm]main.south)--node[note,left]{atomic positions}([xshift=-12mm]g.north);
+  \draw[back] ([xshift=12mm]g.north)--node[note,right]{energy, forces, stress}([xshift=12mm]main.south);
+  \draw[go] ([xshift=-12mm]tools.north)--node[note,left]{atomic positions}([xshift=-12mm]g.south);
+  \draw[back] ([xshift=12mm]g.south)--node[note,right]{energy, forces, stress}([xshift=12mm]tools.north);
+\end{tikzpicture}
+\caption[The whole program in one picture]{The whole program in one picture. Files go in on the left, results come out on the right. The potential is in the middle: every command that needs it loads it with the same function, \fn{load_calculator}. Three tools need no potential (Figure~\ref{fig:layers}).}
+\label{fig:all}
+\end{figure}
+
+\clearpage
+\section{All commands}
+
+\begin{table}[H]\centering\footnotesize
+\caption{The 22 commands. If the second column is empty, the command starts from a \texttt{POSCAR}.}\label{tab:all}
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{4.2cm}r@{}}\toprule
+Command & Special input & Answers & Main result & Section \\\midrule
+\cmd{vasp-grace} & \file{INCAR} & energy, relaxation, MD, phonons & \file{OUTCAR}, \file{CONTCAR} & \ref{ch:main} \\\midrule
+\cmd{grace-check} & & does the potential behave? & \file{check_report.txt} & \ref{grace-check} \\
+\cmd{grace-active-learning} & \file{XDATCAR} & which frames are unknown? & \file{uncertainty_log.dat} & \ref{grace-active-learning} \\
+\cmd{grace-finetune} & \file{vasprun.xml} & a model trained on my data & \file{report.txt} & \ref{grace-finetune} \\
+\cmd{grace-mc} & & likely arrangements at a temperature & \file{MC_energies.dat} & \ref{grace-mc} \\\midrule
+\cmd{grace-neb} & two \file{POSCAR}s & barrier of a jump & \file{neb_summary.txt} & \ref{grace-neb} \\
+\cmd{grace-diffusion} & \file{XDATCAR} & diffusion, conductivity & \file{diffusion_summary.txt} & \ref{grace-diffusion} \\
+\cmd{grace-lihopping} & \file{XDATCAR} & single jumps & \file{hop_statistics.dat} & \ref{grace-lihopping} \\
+\cmd{grace-qha} & & expansion, heat capacity, phase change & \file{qha_summary.txt} & \ref{grace-qha} \\
+\cmd{grace-kappa} & & thermal conductivity & \file{kappa_summary.txt} & \ref{grace-kappa} \\\midrule
+\cmd{grace-dislocation} & Burgers vector & cell with a dislocation & \file{POSCAR_dislocation} & \ref{grace-dislocation} \\
+\cmd{grace-moire} & integers $m,n$ & twisted bilayer & \file{POSCAR_moire} & \ref{grace-moire} \\
+\cmd{grace-topology} & & rings and holes & \file{tda_summary.txt} & \ref{grace-topology} \\
+\cmd{grace-calibrate} & measured lines & corrected model & \file{calibration.json} & \ref{grace-calibrate} \\
+\cmd{grace-distinguish} & several \file{POSCAR}s & which measurement decides? & \file{distinguish_summary.txt} & \ref{grace-distinguish} \\\midrule
+\cmd{grace-symmetry} & & can it be an insulator, is it stable? & \file{symmetry_report.txt} & \ref{grace-symmetry} \\
+\cmd{grace-topo-phonons} & & Weyl points & \file{phonon_topo_summary.txt} & \ref{grace-topo-phonons} \\
+\cmd{grace-phonon-berry} & & Zak phase, Berry curvature & \file{phonon_zak.dat} & \ref{grace-phonon-berry} \\
+\cmd{grace-chiral-phonons} & & rotating vibrations & \file{chiral_phonons.txt} & \ref{grace-chiral-phonons} \\\midrule
+\cmd{grace-light} & & crystal under a laser pulse & \file{light_summary.txt} & \ref{grace-light} \\
+\cmd{grace-choreography} & & order that lies in the motion & \file{choreography_summary.txt} & \ref{grace-choreography} \\
+\cmd{grace-compute} & & logic with light pulses & \file{compute_summary.txt} & \ref{grace-compute} \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{What a potential can and cannot tell you}
+
+GRACE knows the energy of the atoms as a function of their positions, and nothing about the electrons.
+
+\begin{table}[H]\centering\small
+\caption{In reach and out of reach.}\label{tab:reach}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}\toprule
+In reach & Needs DFT \\\midrule
+Structures, relaxation, equations of state & Electronic bands, band gaps and their topology \\
+Phonons, elastic constants, unstable vibrations & Electron--phonon coupling, superconductivity \\
+Diffusion, ion jumps, thermal conductivity & Magnetism \\
+Defects, dislocations, twisted layers & Energy differences below a few meV per atom, unless the model is trained for them \\
+Topology of phonons, handedness of structures & \\\bottomrule
+\end{tabularx}
+\end{table}
+
+A good way to work is to explore with vasp-grace and to confirm the few results that matter with DFT.
+
+% ═════════════════════════════════════════════════════════════════════════════
+\chapter{Installation}\label{ch:install}
+
+\section{Install and test}
+You need Python 3.11 or newer. A graphics card makes the potential much faster but is not required. The Python packages, among them TensorFlow, \texttt{tensorpotential} and ASE \cite{ase}, are installed automatically.
+\begin{lstlisting}
+git clone https://github.com/Asif-Iqbal-Bhatti/vasp-grace-tensorpotential
+cd vasp-grace-tensorpotential
+pip install -e ".[condmat]"
+python tests/test_modules.py       # needs no input; names the tests it has to skip
+\end{lstlisting}
+A separate Python environment (\texttt{venv} or conda) keeps other projects untouched. The word in brackets chooses optional packages:
+
+\begin{table}[H]\centering\small
+\caption{Optional packages.}\label{tab:extras}
+\begin{tabularx}{\linewidth}{@{}llX@{}}\toprule
+Name & Adds & Needed for \\\midrule
+\texttt{condmat} & phonopy, symfc & \cmd{grace-qha}, \cmd{grace-topo-phonons} \opt{--temperature}, \cmd{grace-choreography} \opt{--lifetime}, and symmetric force constants in the other phonon tools \\
+\texttt{tda} & gudhi & rings and holes with birth and death in \cmd{grace-topology} \\
+\texttt{examples} & marimo & the interactive notebook in \texttt{examples/} \\
+\texttt{dev} & pytest, black, pylint & development \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Models}
+A published model downloads itself when it is used for the first time and is kept in \texttt{\textasciitilde/.cache/grace/}. The command \texttt{grace\_models}, which comes with \texttt{tensorpotential}, manages them:
+\begin{lstlisting}
+grace_models list                        # all models, and which ones you have
+grace_models download GRACE-2L-OMAT      # get one before going offline
+\end{lstlisting}
+
+\section{On a cluster}
+Compute nodes often have no internet, so download the model on the login node first. This job script stops before the long run if the potential or the time step is not suitable. Add your partition, your account and the line that activates Python.
+\begin{lstlisting}
+#!/bin/bash
+#SBATCH --job-name=grace
+#SBATCH --gres=gpu:1
+#SBATCH --time=04:00:00
+grace-check --model GRACE-2L-OMAT --timestep 2 --temperature 800 || exit 1
+vasp-grace > run.log
+\end{lstlisting}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\chapter{A first calculation: silicon}\label{ch:start}
+
+This chapter relaxes silicon, computes its vibrations and starts a molecular dynamics run. The numbers shown are the output of \mdl{GRACE-2L-OMAT}. Use a new folder for each step.
+
+\section{Relax the crystal}
+\begin{minipage}[t]{.46\linewidth}
+\file{POSCAR}, a little too small on purpose:
+\begin{lstlisting}
+Si
+ 1.0
+   0.00  2.70  2.70
+   2.70  0.00  2.70
+   2.70  2.70  0.00
+ Si
+ 2
+Direct
+   0.00  0.00  0.00
+   0.25  0.25  0.25
+\end{lstlisting}
+\end{minipage}\hfill
+\begin{minipage}[t]{.46\linewidth}
+\file{INCAR}, relax the atoms and the cell:
+\begin{lstlisting}
+GRACE_MODEL = GRACE-2L-OMAT
+IBRION = 2
+ISIF   = 3
+NSW    = 200
+EDIFFG = -0.001
+\end{lstlisting}
+Then type \cmd{vasp-grace}.
+\end{minipage}
+
+\file{OSZICAR} has one line per step. The first and the last ones are:
+\begin{lstlisting}
+      1 F= -1.08364520E+01 E0= -1.08364520E+01  d E = 0.00000000E+00
+     22 F= -1.08446952E+01 E0= -1.08446952E+01  d E = 0.00000000E+00
+\end{lstlisting}
+The relaxed cell is in \file{CONTCAR}. Its lattice constant is 5.447~\AA, 0.3~\% above the measured 5.431~\AA.
+
+\section{Compute the vibrations}\label{sec:siphonons}
+Copy \file{CONTCAR} to \file{POSCAR} in a new folder and use this \file{INCAR}:
+\begin{lstlisting}
+GRACE_MODEL = GRACE-2L-OMAT
+IBRION = 6
+ISIF   = 2
+NSW    = 1
+LPHON_DISPERSION = .TRUE.
+\end{lstlisting}
+\file{phonon_gamma.dat} lists the vibrations in which all cells move together. Three of them are zero, because they shift the whole crystal. The other three are the optical vibration, at 496~cm$^{-1}$ (measured: about 520):
+\begin{lstlisting}
+# mode   energy_eV   freq_THz   freq_cm-1
+   1    -0.00000000      -0.000000      -0.000004
+   2     0.00000000       0.000000       0.000003
+   3     0.00000000       0.000000       0.000009
+   4     0.06154771      14.882170     496.415757
+   5     0.06154771      14.882170     496.415757
+   6     0.06154771      14.882170     496.415757
+\end{lstlisting}
+
+\begin{figure}[H]\centering
+\includegraphics[width=.66\linewidth]{silicon_bands.png}
+\caption[Phonon bands of silicon]{Phonon bands of silicon, the file \file{phonon_band.png} as the program writes it. No band goes below zero, so the crystal is stable.}
+\label{fig:si}
+\end{figure}
+
+\section{Run molecular dynamics}
+MD needs a larger cell. Copy the relaxed \file{CONTCAR} to a new folder. This line repeats it to 128 atoms:
+\begin{lstlisting}
+python -c "from ase.io import read, write
+write('POSCAR', read('CONTCAR').repeat(4), format='vasp', direct=True)"
+\end{lstlisting}
+Check the time step, then run 10~ps at 600~K with a Langevin thermostat:
+
+\begin{minipage}[t]{.60\linewidth}
+\begin{lstlisting}
+grace-check --model GRACE-2L-OMAT \
+            --timestep 2 --temperature 600
+vasp-grace
+\end{lstlisting}
+\end{minipage}\hfill
+\begin{minipage}[t]{.36\linewidth}
+\begin{lstlisting}
+GRACE_MODEL = GRACE-2L-OMAT
+IBRION = 0
+ISIF   = 2
+MDALGO = 3
+NSW    = 5000
+POTIM  = 2.0
+TEBEG  = 600
+\end{lstlisting}
+\end{minipage}
+
+\file{XDATCAR} holds the positions of every step. \cmd{grace-diffusion}, \cmd{grace-lihopping}, \cmd{grace-topology} and \cmd{grace-active-learning} read it.
+
+\begin{warnbox}
+Set \texttt{ISIF = 2} for MD. The default, 3, lets the cell change, but \file{XDATCAR} keeps only the first cell. Tools that read it would then see wrong structures.
+\end{warnbox}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\chapter{How the code is organised}\label{ch:code}
+
+\section{Layers}
+The code is in \texttt{src/vasp\_grace}. Each command is one file, and the file can be read from top to bottom: helpers first, \fn{main} last. Code that several tools need is in the shared files of Table~\ref{tab:shared}.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[tool/.style={act,align=center,text width=3.05cm,minimum height=35mm,font=\ttfamily\scriptsize}]
+  \node[tool] (t1) {\textrm{\textbf{Forces only}}\\[2pt]vasp-grace\\grace-check\\grace-finetune\\grace-neb, -kappa\\grace-active-learning\\grace-mc\\grace-dislocation\\grace-moire};
+  \node[tool,right=4mm of t1] (t2) {\textrm{\textbf{Vibrations at the zone centre}}\\[2pt]grace-light\\grace-compute\\grace-choreography\\grace-calibrate\\grace-distinguish};
+  \node[tool,right=4mm of t2] (t3) {\textrm{\textbf{Phonons at any wave vector}}\\[2pt]grace-symmetry\\grace-topo-phonons\\grace-phonon-berry\\grace-chiral-phonons\\grace-qha};
+  \node[tool,right=4mm of t3,draw=fileline,fill=filebg] (t4) {\textrm{\textbf{No model needed}}\\[2pt]grace-diffusion\\grace-lihopping\\grace-topology};
+  \node[act,below=11mm of t2,text width=3.05cm] (light) {\texttt{condmat/light.py}\\\scriptsize class \texttt{GammaModes}};
+  \node[act,below=11mm of t3,text width=3.05cm] (pt) {\texttt{phonon\_tools.py}\\\scriptsize $D(\mathbf q)$, Chern numbers};
+  \node[act,below=11mm of t4,text width=3.05cm] (sym) {\texttt{chirality.py}\\\texttt{filling.py}\\\scriptsize symmetry rules};
+  \node[key,below=8mm of light,text width=6.6cm,xshift=17.5mm] (calc) {calculator.py: \texttt{load\_calculator}, \texttt{enable\_calm}};
+  \node[data,below=6mm of calc,text width=6.6cm] (g) {\textrm{tensorpotential, TensorFlow, ASE}};
+  \draw[go] (t2)--(light); \draw[go] (t3)--(pt);
+  \draw[go] (t1.south) |- (calc.west);
+  \draw[go] (light.south) -- (light.south |- calc.north); \draw[go] (pt.south) -- (pt.south |- calc.north);
+  \draw[back] ([xshift=9mm]t2.south) -- ++(0,-4mm) -| ([xshift=-7mm]sym.north);
+  \draw[draw=ink!75,dashed] ([xshift=9mm]t3.south) -- ++(0,-4mm);
+  \draw[go] (calc)--(g);
+\end{tikzpicture}
+\caption[The layers of the code]{The layers of the code. Tools in the first three boxes get their forces from GRACE; solid arrows show the way. The tools on the right only read a structure or a trajectory. Dashed: many of the vibration tools also use the symmetry rules.}
+\label{fig:layers}
+\end{figure}
+
+\begin{table}[H]\centering\small
+\caption{The shared files.}\label{tab:shared}
+\begin{tabularx}{\linewidth}{@{}lX@{}}\toprule
+\module{calculator.py} & Loads a model by name or path and returns an ASE calculator. \\
+\module{light.py} & \fn{GammaModes}: vibrations at the zone centre, their symmetry, and the forces between them. Also \fn{primitive} and \fn{relax}. \\
+\module{phonon_tools.py} & Phonons at any wave vector (\fn{phonopy_phonons}, \fn{eigensystem}), Chern numbers and the search for crossing points. \\
+\module{chirality.py} & \fn{chirality_report}: is the crystal handed? \\
+\module{filling.py} & \fn{check_filling}: can a crystal with this symmetry and electron count be a band insulator? \\
+\module{active_learning.py} & \fn{CalmModel} and \fn{CommitteeModel}: how unsure is the model? Also used by \cmd{grace-mc}. \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Loading a model}\label{sec:load}
+Wherever a model is asked for (\incar{GRACE_MODEL} in the \file{INCAR}, or \opt{--model}), you can give the name of a published model, the path of your own trained model, or either of them followed by \texttt{+} and a correction file from \cmd{grace-calibrate}. \fn{load_calculator} finds out which one it is.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=5mm and 13mm]
+  \node[data] (in) {GRACE-2L-OMAT \textrm{or} my\_model/ \textrm{or} GRACE-3L-OMAT-large+calibration.json};
+  \node[ask,below=of in] (q1) {ends in \texttt{+file.json}?};
+  \node[ask,below=of q1] (q2) {is it a path on disk?};
+  \node[act,below=of q2,text width=4.1cm] (fm) {published model\\\texttt{grace\_fm}, download if new};
+  \node[act,right=of q1,text width=4.2cm] (cal) {load the part before the \texttt{+},\\then add the correction};
+  \node[act,text width=4.2cm] (tp) at (q2 -| cal) {your own model\\\texttt{TPCalculator}};
+  \node[ask,below=11mm of fm] (uq) {uncertainty wanted?};
+  \node[act,text width=4.2cm] (calm) at (uq -| cal) {\texttt{enable\_calm}\\grade $\gamma$ for each atom};
+  \node[key,below=of uq,text width=4.1cm] (out) {ASE calculator};
+  \draw[go] (in)--(q1); \draw[go] (q1)--node[lab]{no}(q2); \draw[go] (q2)--node[lab]{no}(fm); \draw[go] (fm)--(uq); \draw[go] (uq)--node[lab]{no}(out);
+  \draw[go] (q1)--node[lab]{yes}(cal); \draw[go] (q2)--node[lab]{yes}(tp); \draw[go] (uq)--node[lab]{yes}(calm);
+  \draw[draw=ink!75] (tp.south) |- ($(fm.south)!.45!(uq.north)$);
+  \draw[go] (calm.south) |- (out.east);
+  \draw[back] (cal.east) -- ++(6mm,0) |- node[lab,pos=.25]{the same steps again} ([yshift=6.5mm]in.north) -- (in.north);
+\end{tikzpicture}
+\caption[Loading a model]{Inside \fn{load_calculator}.}
+\label{fig:load}
+\end{figure}
+
+The result behaves like any ASE calculator, so the same model works in your own scripts:
+\begin{lstlisting}
+from ase.io import read
+from vasp_grace.calculator import load_calculator
+
+atoms = read("POSCAR")
+atoms.calc = load_calculator("GRACE-2L-OMAT")
+print(atoms.get_potential_energy(), atoms.get_forces())
+\end{lstlisting}
+With \texttt{uq=True}, a model that has built-in uncertainty also fills \texttt{calc.results["gamma"]} (Section~\ref{sec:uq}).
+
+\section{How the commands feed each other}
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[s/.style={act,text width=3.7cm},f/.style={data,text width=4.0cm},u/.style={act,text width=5.0cm},node distance=3mm and 9mm]
+  \node[s] (a) {\texttt{vasp-grace}, MD}; \node[f,right=of a] (fa) {XDATCAR}; \node[u,right=of fa] (ua) {\texttt{grace-diffusion}, \texttt{grace-lihopping},\\\texttt{grace-active-learning}, \texttt{grace-topology}};
+  \node[s,below=9mm of a] (b) {\texttt{vasp-grace}, \texttt{IBRION = 6}}; \node[f,right=of b] (fb) {ELASTIC\_Cij\_GPa.dat}; \node[u,right=of fb] (ub) {\texttt{grace-dislocation}};
+  \node[s,below=of b] (c) {\texttt{grace-finetune}}; \node[f,right=of c] (fc) {finetune/seed/1/final\_model}; \node[u,right=of fc] (uc) {\texttt{--model} of every tool};
+  \node[s,below=of c] (d) {\texttt{grace-calibrate}}; \node[f,right=of d] (fd) {calibration.json}; \node[u,right=of fd] (ud) {\texttt{--model NAME+calibration.json}};
+  \node[s,below=of d] (e) {\texttt{grace-neb}}; \node[f,right=of e] (fe) {neb\_images/NN/POSCAR}; \node[u,right=of fe] (ue) {start of a NEB with VASP};
+  \node[s,below=of e] (g) {\texttt{grace-symmetry --handoff}}; \node[f,right=of g] (fg) {dft\_handoff/}; \node[u,right=of fg] (ug) {VASP with spin-orbit coupling};
+  \foreach \x/\y/\z in {a/fa/ua,b/fb/ub,c/fc/uc,d/fd/ud,e/fe/ue,g/fg/ug} {\draw[go] (\x)--(\y); \draw[go] (\y)--(\z);}
+\end{tikzpicture}
+\caption[Files that connect the commands]{Files that one command writes and another reads.}
+\label{fig:files}
+\end{figure}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\chapter{The main program: \texttt{vasp-grace}}\label{ch:main}
+
+\section{Which calculation runs}
+\cmd{vasp-grace} is the file \module{main.py}. It reads the \file{INCAR} with \fn{parse_incar}, ignores every tag it does not know, and then \fn{main} chooses one of five routes. The order of the questions matters: phonons are checked first, and everything that is not caught ends as a relaxation. Appendix~\ref{app:incar} lists all tags.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=5.5mm and 14mm]
+  \node[data] (in) {POSCAR + INCAR};
+  \node[ask,below=of in] (q1) {\texttt{IBRION} = 5 or 6?};
+  \node[ask,below=of q1] (q2) {\texttt{IBRION} = 7 or 8?};
+  \node[act,below=of q2] (load) {load the model};
+  \node[ask,below=of load] (q3) {\texttt{NSW} = 0 or \texttt{IBRION} = $-1$?};
+  \node[ask,below=of q3] (q4) {\texttt{IBRION} = 0?};
+  \node[act,text width=7.6cm,right=of q1] (ph) {\textbf{Phonons}: \texttt{run\_ase\_phonons}\\if \texttt{ISIF} ${\ge}\,3$, also elastic constants};
+  \node[bad,text width=7.6cm] (no) at (q2 -| ph) {DFPT needs electrons: error message};
+  \node[act,text width=7.6cm] (sp) at (q3 -| ph) {\textbf{Single point}: one energy, forces, stress};
+  \node[act,text width=7.6cm] (md) at (q4 -| ph) {\textbf{Molecular dynamics}: \texttt{NSW} steps of \texttt{POTIM} fs\\at \texttt{TEBEG} K, method from Table~\ref{tab:md}};
+  \node[act,text width=7.6cm,below=6mm of md] (rx) {\textbf{Relaxation}: LBFGS if \texttt{IBRION} = 1, otherwise FIRE,\\until forces are below $|\texttt{EDIFFG}|$, at most \texttt{NSW} steps};
+  \draw[go] (in)--(q1); \draw[go] (q1)--node[lab]{no}(q2); \draw[go] (q2)--node[lab]{no}(load); \draw[go] (load)--(q3); \draw[go] (q3)--node[lab]{no}(q4);
+  \draw[go] (q1)--node[lab]{yes}(ph); \draw[go] (q2)--node[lab]{yes}(no); \draw[go] (q3)--node[lab]{yes}(sp); \draw[go] (q4)--node[lab]{yes}(md);
+  \draw[go] (q4.south) |- node[lab,pos=.3]{no} (rx.west);
+\end{tikzpicture}
+\caption[Decisions of the main program]{The decisions in \fn{main}. Without any tag the program does a single point, because the defaults are \texttt{IBRION}~=~$-1$ and \texttt{NSW}~=~0.}
+\label{fig:main}
+\end{figure}
+
+\section{Relaxation and molecular dynamics}
+Both are done by ASE. vasp-grace attaches an observer, \fn{VaspWriterObserver}, that is called at the start and after every step and writes the VASP files. You can follow a run while it is going on, for example with \texttt{tail -f OSZICAR}.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=7mm and 12mm]
+  \node[act,text width=3.2cm] (move) {ASE moves the atoms};
+  \node[key,text width=3.2cm,right=of move] (g) {GRACE: energy, forces, stress};
+  \node[act,text width=3.6cm,right=of g] (obs) {\texttt{VaspWriterObserver}};
+  \node[ask,below=9mm of g] (q) {converged, or \texttt{NSW} steps?};
+  \node[act] (end) at (q -| move) {finished};
+  \node[data,below=9mm of obs,text width=3.6cm] (f) {OSZICAR\quad one line\\OUTCAR\quad one block\\XDATCAR\quad positions\\CONTCAR\quad latest};
+  \draw[go] (move)--(g); \draw[go] (g)--(obs); \draw[go] (obs)--(f);
+  \draw[go] (obs.south west) ++(3mm,0) -- ++(0,-4.5mm) -| (q.north);
+  \draw[go] (q)--node[lab]{yes}(end);
+  \draw[go] (q.south) -- ++(0,-5mm) -| node[lab,pos=.25]{no} ([xshift=-7mm]move.west) -- (move.west);
+\end{tikzpicture}
+\caption[The loop of a relaxation or an MD run]{The loop of a relaxation or an MD run. The starting point is written twice, as steps 1 and 2.}
+\label{fig:loop}
+\end{figure}
+
+\begin{table}[H]\centering\small
+\caption{What \texttt{ISIF} and \texttt{MDALGO} select. \texttt{ISIF} is 3 if you do not set it.}\label{tab:md}
+\begin{tabularx}{\linewidth}{@{}ll>{\raggedright\arraybackslash}X@{}}\toprule
+Route & Tag & Effect \\\midrule
+Relaxation & \texttt{ISIF = 3} & positions and cell (\fn{FrechetCellFilter}) \\
+ & \texttt{ISIF = 4} & positions and cell shape, volume fixed \\
+ & other & positions only \\\midrule
+MD & \texttt{ISIF} ${\ge}\,3$ & variable cell at 1 bar (NPT, \fn{MTKNPT}); \texttt{MDALGO} is not used. Damping times: 100 steps (temperature), 1000 steps (pressure) \\
+ & \texttt{ISIF} $<3$, \texttt{MDALGO = 0} & constant energy (NVE, velocity Verlet) \\
+ & \texttt{ISIF} $<3$, \texttt{MDALGO = 1} & constant temperature, Andersen, collision probability $10^{-4}$ \\
+ & \texttt{ISIF} $<3$, \texttt{MDALGO = 2} & constant temperature, Berendsen, 100~fs \\
+ & \texttt{ISIF} $<3$, \texttt{MDALGO = 3} & constant temperature, Langevin, friction 0.2~ps$^{-1}$ \\\bottomrule
+\end{tabularx}
+\end{table}
+
+MD starts from random velocities for \incar{TEBEG}, without drift or rotation of the whole cell.
+
+\section{Phonons}\label{sec:phonons}
+\incar{IBRION} = 5 and 6 do the same. The program moves each atom of your cell by a small distance $\pm\delta$, inside a $3\times3\times3$ supercell that it builds itself, and collects the forces. From these follow the force constants and the frequencies,
+\begin{equation}
+  \Phi_{ij} = -\frac{\partial F_i}{\partial u_j}\approx\frac{F_i(-\delta_j)-F_i(+\delta_j)}{2\delta},\qquad
+  \sum_j \frac{\Phi_{ij}(\mathbf q)}{\sqrt{m_i m_j}}\,e_j=\omega^2 e_i .
+\end{equation}
+$\delta$ is 0.015~\AA, or \incar{POTIM} if that lies between 0 and 0.2. Give the unit cell as \file{POSCAR}, not a supercell, and relax it well before.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=6mm and 9mm]
+  \node[data,text width=2.0cm] (p) {POSCAR\\unit cell};
+  \node[act,text width=2.9cm,right=of p] (d) {move each atom\\by $\pm\delta$ in $3{\times}3{\times}3$};
+  \node[act,text width=2.7cm,right=of d] (fc) {force constants,\\acoustic sum rule};
+  \node[data,text width=3.9cm,right=of fc] (o1) {phonon\_gamma.dat, OUTCAR\\force\_constants.npy};
+  \node[ask,below=8mm of fc] (q1) {\texttt{LPHON\_DISPERSION}?};
+  \node[data,text width=3.9cm] (o2) at (q1 -| o1) {phonon\_band.png};
+  \node[ask,below=of q1] (q2) {\texttt{PHON\_DOS} $>0$?};
+  \node[data,text width=3.9cm] (o3) at (q2 -| o1) {phonon\_dos.dat, .png};
+  \node[ask,below=of q2] (q3) {\texttt{ISIF} ${\ge}\,3$?};
+  \node[data,text width=3.9cm] (o4) at (q3 -| o1) {ELASTIC\_Cij\_GPa.dat, \ldots};
+  \node[act,text width=3.6cm] (e1) at (q3 -| d) {strain the cell, relax the atoms, fit stress to strain};
+  \draw[go] (p)--(d); \draw[go] (d)--(fc); \draw[go] (fc)--(o1); \draw[go] (fc)--(q1); \draw[go] (q1)--(q2); \draw[go] (q2)--(q3);
+  \draw[go] (q1)--node[lab]{yes}(o2); \draw[go] (q2)--node[lab]{yes}(o3); \draw[go] (q3)--node[lab]{yes}(e1);
+  \draw[go] (e1.south) -- ++(0,-4mm) -| (o4.south);
+\end{tikzpicture}
+\caption[The phonon route]{The phonon route: \fn{run_ase_phonons}, then \fn{run_elastic_tensor_with_jochym}. The mesh of the density of states comes from \file{QPOINTS} or \file{KPOINTS}, otherwise it is $20\times20\times20$.}
+\label{fig:phonon}
+\end{figure}
+
+\begin{warnbox}
+Start every phonon run in a new folder. Finished displacements in \file{phonon/} are read again, even if they belong to another crystal.
+\end{warnbox}
+
+\section{Elastic constants}
+With \texttt{ISIF} ${\ge}\,3$ the phonon run is followed by the elastic constants. The \texttt{elastic} package strains the cell in the ways its symmetry requires, in five steps of up to 0.33~\% (0.33$^\circ$ for angles). The atoms relax in every strained cell, and $\sigma_i=\sum_j C_{ij}\,\varepsilon_j$ is solved by least squares. The program warns if the stress of the starting cell is above 1~GPa. The result, \file{ELASTIC_Cij_GPa.dat}, is also the input of \cmd{grace-dislocation}.
+
+\section{Differences from VASP}
+\begin{itemize}
+\item \textbf{Stress.} The line \texttt{in kB} in \file{OUTCAR} has the sign of ASE: a compressed crystal shows negative values. VASP prints them as positive. For the silicon cell of Chapter~\ref{ch:start}, compressed from 5.45 to 5.40~\AA, the first step gives $-26.4$~kB.
+\item \textbf{\texttt{POTCAR}.} If there is none, a placeholder with the element names is written for programs that look for one. It cannot be used for a VASP run.
+\item \textbf{Energies.} \texttt{F} and \texttt{E0} are the same number, because there are no electrons to smear. Do not compare them with energies from VASP or from another GRACE model.
+\item \textbf{One tag per line.} A line such as \texttt{NSW = 100 ; ISIF = 2} cannot be read, and the default is used without a message.
+\end{itemize}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\chapter{Models and their uncertainty}\label{ch:models}
+
+\section{Names of the models}
+A name such as \mdl{GRACE-2L-OMAT-large-ft-AM-fp64} is built from these parts:
+
+\begin{table}[H]\centering\small
+\caption{How GRACE names are built.}\label{tab:names}
+\begin{tabularx}{\linewidth}{@{}llX@{}}\toprule
+Part & Values & Meaning \\\midrule
+Architecture & \texttt{FS}, \texttt{1L}, \texttt{2L}, \texttt{3L} & number of layers; more layers are more accurate and slower \\
+Training data & \texttt{OAM}, \texttt{OMAT}, \texttt{SMAX}, \texttt{SMAX-OMAT} & \texttt{OMAT}: the OMat24 data. \texttt{OAM}: the same, then tuned on sAlex and MPtraj, so that energies match the Materials Project \\
+Size & \texttt{medium}, \texttt{large} & larger is more accurate and slower \\
+Variant & \texttt{base}, \texttt{ft-E}, \texttt{ft-AM} & the base model and its fine-tuned versions \\
+Precision & \texttt{fp64} & double precision, for phonons and elastic constants \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\runin{Defaults} Most tools use \mdl{GRACE-2L-OAM} if you name no model. \cmd{grace-calibrate} starts from \mdl{GRACE-3L-OMAT-large}, and \cmd{grace-choreography} uses \mdl{GRACE-2L-OMAT-large-ft-E}. Every tool accepts any model with \opt{--model}. Energies of different models must not be compared.
+
+\section{How sure is the model?}\label{sec:uq}
+A potential is only as good as its training data. Two methods show where it is guessing:
+
+\begin{table}[H]\centering\small
+\caption{Two ways to measure the uncertainty.}\label{tab:uq}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}\toprule
+ & CALM (\opt{--calm}) & Committee (\opt{--models}) \\\midrule
+Needs & one model with built-in uncertainty, such as \mdl{GRACE-2L-OMAT-medium-ft-AM} & two or more models \\
+Measures & a grade $\gamma$ for each atom & how much the force sizes of the models differ \\
+Limit & $\gamma=1$: above it, the surroundings of the atom are outside the training data & 0.1~eV/\AA \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{The learning loop}
+Four tools find what the model does not know and teach it. Run the MD at fixed cell (\texttt{ISIF = 2}).
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=7mm and 18mm]
+  \node[act,text width=3.0cm] (md) {long run\\\texttt{vasp-grace}, \texttt{grace-mc}};
+  \node[key,text width=3.6cm,right=of md] (al) {grace-active-learning\\\normalfont\scriptsize flags what is unknown};
+  \node[data,text width=3.0cm,right=of al] (fl) {flagged/POSCAR\_*};
+  \node[act,text width=3.0cm,below=of fl] (dft) {VASP on these\\few structures};
+  \node[key,text width=3.6cm] (ft) at (dft -| al) {grace-finetune\\\normalfont\scriptsize trains and tests};
+  \node[key,text width=3.0cm] (ch) at (dft -| md) {grace-check\\\normalfont\scriptsize is it consistent?};
+  \draw[go] (md)--node[note,above]{XDATCAR}(al); \draw[go] (al)--(fl); \draw[go] (fl)--(dft);
+  \draw[go] (dft)--node[note,below]{vasprun.xml}(ft); \draw[go] (ft)--node[note,below]{new model}(ch); \draw[go] (ch)--(md);
+\end{tikzpicture}
+\caption[The learning loop]{The learning loop. Repeat it until nothing is flagged.}
+\label{fig:learn}
+\end{figure}
+% ═════════════════════════════════════════════════════════════════════════════
+\chapter{Tools for trust and training}\label{ch:trust}
+
+\tool{grace-check}{Does the potential behave?}{Tests relations that every correct potential must obey, on your own structure and before a long run.}
+\begin{lstlisting}
+grace-check --poscar POSCAR --timestep 2 --temperature 800
+\end{lstlisting}
+\facts{\file{POSCAR}}{\file{check_report.txt}; exit code 1 if a check fails, so that a job script can stop}{any; default \mdl{GRACE-2L-OAM}}{\module{check.py}}{grace-check}
+\flow{POSCAR}{load the model, repeat a small cell}{load_calculator}{shift, turn and strain the crystal, compare}{static_checks}{MD at constant energy}{nve_checks}{check\_report.txt}
+
+\begin{table}[H]\centering\small
+\caption{The checks and their limits.}\label{tab:checks}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}Xl@{}}\toprule
+Check & What must hold & Limit \\\midrule
+Shift, rotation, new order of atoms & energy unchanged, forces turn with the crystal & $10^{-5}$~eV/atom, 0.005~eV/\AA \\
+Net force & all forces add up to zero & 0.005~eV/\AA{} per atom \\
+Forces & $\mathbf F=-\partial E/\partial\mathbf r$ & 0.02~eV/\AA \\
+Stress & $\sigma=V^{-1}\,\partial E/\partial\varepsilon$ & 0.3~GPa \\
+Closed loop & no net work around a closed path & 0.001~eV \\
+Doubled cell & same energy per atom & $10^{-5}$~eV/atom \\
+MD, drift & the total energy does not run away & 1~meV per atom and ps \\
+MD, fluctuation & total energy varies by less than 5~\% of the kinetic energy & 0.05 \\\bottomrule
+\end{tabularx}
+\end{table}
+The last check finds a time step that is too long before the run blows up.
+
+\runin{Limits} It tests consistency, not accuracy. A model can pass everything and still be wrong for your material: compare with DFT, or use the uncertainty (Section~\ref{sec:uq}).
+
+% ─────────────────────────────────────────────────────────────────────────────
+\tool{grace-active-learning}{Which structures are unknown to the model?}{Goes through a trajectory, measures how unsure the model is for each frame, and writes out the frames that need DFT.}
+\begin{lstlisting}
+grace-active-learning --xdatcar XDATCAR --calm GRACE-2L-OMAT-medium-ft-AM --stride 10
+grace-active-learning --poscar POSCAR --models GRACE-2L-OAM GRACE-2L-OMAT
+\end{lstlisting}
+\facts{\file{XDATCAR}, one \file{POSCAR}, or a folder of them}{\file{uncertainty_log.dat}, \texttt{flagged/POSCAR\_uncertain\_*}; with \opt{--per_atom} also \file{per_atom_uncertainty.dat}}{one model with built-in uncertainty, or at least two models}{\module{active_learning.py}}{grace-active-learning}
+\flow{XDATCAR}{load one model or a committee}{CalmModel}{uncertainty of every frame}{screen_structures}{compare with the limit}{write_uncertainty_log}{uncertainty\_log.dat\\flagged/}
+
+\runin{Method} See Section~\ref{sec:uq}. The limit is $\gamma=1$ with \opt{--calm} and 0.1~eV/\AA{} with \opt{--models}; \opt{--threshold} changes it. Neighbouring MD frames are nearly equal, so use \opt{--stride}.
+
+\runin{Limits} A low value means that the surroundings look familiar, not that the energy is exact.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\tool{grace-finetune}{Train the model on your VASP runs}{Collects your VASP results, trains a published model on them, and measures the gain on runs that the training never saw.}
+\begin{lstlisting}
+grace-finetune --data runs/ --dry_run        # check the data, write the inputs
+grace-finetune --data runs/                  # train, then compare both models
+\end{lstlisting}
+\facts{every \file{vasprun.xml} below a folder (also \texttt{.xml.gz}, \texttt{.extxyz})}{in \texttt{finetune/}: \file{report.txt}, \file{data_report.txt}, \file{train.extxyz}, \file{val.extxyz}, \file{test.extxyz}, \file{input.yaml}, \texttt{seed/1/final\_model}}{the starting point; default \mdl{GRACE-2L-OAM}}{\module{finetune.py}}{grace-finetune}
+\flow{vasprun.xml\\of many runs}{read, drop bad frames, refuse mixed settings}{prepare}{train with \texttt{gracemaker}}{train}{errors before and after on the test set}{evaluate}{report.txt\\final\_model}
+
+\runin{Method} Three rules keep the training data clean and the test honest:
+\begin{itemize}
+\item Frames that did not converge, band-structure runs and frames with huge forces are left out.
+\item Runs with a different \texttt{ENCUT}, functional, +U or \texttt{POTCAR} are refused, because their energies cannot be compared.
+\item The data are split by \emph{run}: about 10~\% for the final test, 10~\% to choose the best state, the rest for training. A split by frame would put near-copies in both sets and hide the true error.
+\end{itemize}
+
+\runin{Checked} With 28 frames of MgO, labelled by another GRACE model, the force error on unseen runs fell from 0.35 to 0.17~eV/\AA{} and the energy error from 34 to 7~meV/atom. Training took two minutes on a laptop GPU.
+
+\runin{On a cluster} Run it with \opt{--dry_run}, then \texttt{gracemaker input.yaml} in the output folder, then again with \opt{--evaluate}.
+
+\runin{Limits} The errors hold for structures like those in the test set. With fewer than three independent runs, each run is cut in time instead, and the report says that its errors are too optimistic.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\tool{grace-mc}{Which arrangements are likely?}{Moves or swaps atoms at random, at a given temperature. It mixes the elements much faster than MD, where every atom would have to jump to its new place.}
+\begin{lstlisting}
+grace-mc --poscar POSCAR --model GRACE-2L-OMAT --swap Cu Zn --temperature 800
+\end{lstlisting}
+\facts{\file{POSCAR}}{\file{MC_energies.dat}, \file{XDATCAR_MC}, \file{CONTCAR_MC}; uncertain structures in \file{flagged/}}{\opt{--model}, or several with \opt{--models}}{\module{montecarlo.py}}{grace-mc}
+\flow{POSCAR}{load the model}{load_calculator}{propose a shift or a swap}{MetropolisMC}{accept or reject}{MetropolisMC}{MC\_energies.dat\\XDATCAR\_MC}
+
+\runin{Method} A change that lowers the energy is always accepted, any other with a probability that falls with its cost (Metropolis):
+\begin{equation}
+  p=\min\bigl(1,\;e^{-\Delta E/k_BT}\bigr).
+\end{equation}
+\opt{--max_disp} sets the size of the shifts and \opt{--swap_prob} the share of swaps. With \opt{--calm} or \opt{--models}, the uncertainty is measured on the way.
+
+\runin{Limits} The cell is fixed. There is no time in this method, so it says nothing about how fast something happens.
+
+% ═════════════════════════════════════════════════════════════════════════════
+\chapter{Tools for motion and heat}\label{ch:motion}
+
+\tool{grace-neb}{Energy barrier of a jump}{Finds the easiest path between two structures and the energy that it costs.}
+\begin{lstlisting}
+grace-neb --initial POSCAR_i --final POSCAR_f --images 5 --saddle
+grace-neb --folders . --committee GRACE-1L-OAM     # VASP folders 00/, 01/, ...
+\end{lstlisting}
+\facts{two \file{POSCAR}s with the same cell and order of atoms, or VASP folders}{\file{neb.dat}, \file{neb.png}, \file{neb_summary.txt}, \texttt{neb\_images/NN/POSCAR}}{any; default \mdl{GRACE-2L-OAM}}{\module{neb.py}}{grace-neb}
+\flow{POSCAR\_i\\POSCAR\_f}{relax both ends, guess the path (IDPP)}{interpolate}{converge the band, the top image climbs}{run_neb}{barrier, check of the saddle}{analyse_saddle}{neb\_summary.txt\\neb\_images/}
+
+\runin{Method} The images between start and end are joined by springs. Along the path only the springs act, across it only the true force. The highest image feels no spring and climbs to the saddle \cite{neb,idpp}:
+\begin{equation}
+  \mathbf F_i=\mathbf F_i^{\perp}+k\bigl(|\mathbf R_{i+1}-\mathbf R_i|-|\mathbf R_i-\mathbf R_{i-1}|\bigr)\hat{\vect\tau}_i,\qquad
+  \mathbf F_{\rm top}=\mathbf F-2(\mathbf F\cdot\hat{\vect\tau})\,\hat{\vect\tau}.
+\end{equation}
+\opt{--saddle} checks that the saddle has exactly one unstable direction and gives the rate of jumps from the vibrations \cite{vineyard},
+\begin{equation}
+  k=\nu^{*}e^{-E_b/k_BT},\qquad \nu^{*}=\prod_i\nu_i^{\rm start}\Big/\prod_j\nu_j^{\rm saddle}.
+\end{equation}
+\opt{--committee} repeats the energies of the path with other models, as an estimate of the error.
+
+\runin{Checked} Vacancy in a copper cell with 32 sites: 0.746~eV with \mdl{GRACE-2L-OAM} and 0.736~eV with \mdl{GRACE-1L-OAM}, one unstable direction. Measured: about 0.70~eV.
+
+\runin{Limits} The cell stays fixed. A path with more than one jump is reported; split it.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\tool{grace-diffusion}{Diffusion and ionic conductivity}{Computes from MD how fast ions move, how well they conduct, and with several temperatures the activation energy, all with error bars.}
+\begin{lstlisting}
+grace-diffusion --traj 600K/XDATCAR 800K/XDATCAR 1000K/XDATCAR \
+                --temperature 600 800 1000 --species Ag --timestep 2.0
+\end{lstlisting}
+\facts{one \file{XDATCAR} for each temperature}{\file{diffusion.dat}, \texttt{msd\_*K.dat}, \file{diffusion.png}, \file{diffusion_summary.txt}}{none}{\module{diffusion.py}}{grace-diffusion}
+\flow{XDATCAR for\\each temperature}{unwrap, remove the drift of the other atoms}{mobile_displacements}{fit the slope, error bars from blocks}{analyse}{line through all temperatures}{arrhenius}{diffusion.dat\\diffusion\_\\summary.txt}
+
+\runin{Method} From the mean squared displacement (MSD) of the ions with charge $z$ and density $n$,
+\begin{equation}
+  D^{*}=\frac{1}{6}\,\frac{d\,\mathrm{MSD}}{dt},\qquad \sigma=\frac{n\,z^2e^2}{k_BT}\,D_\sigma,\qquad H=\frac{D^{*}}{D_\sigma}.
+\end{equation}
+$D_\sigma$ comes in the same way from the summed displacement of all ions, divided by their number, so it contains how they push each other. The slope is fitted between 10 and 50~\% of a block (\opt{--fit_window}). \opt{--timestep} is the time between two saved frames.
+
+\runin{Checked} Random walkers with a known answer; ions that all move together give the exact $H=1/N$.
+
+\runin{Limits} The cell must be fixed (\texttt{ISIF = 2}). The tool warns when a result is below twice its error, when the ions moved less than a jump, and when the MSD is not a straight line. A few picoseconds usually give all three warnings. $D_\sigma$ needs much longer runs than $D^{*}$.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\tool{grace-lihopping}{Single jumps between sites}{Follows each ion from site to site and counts the jumps. It works for any element, not only lithium.}
+\begin{lstlisting}
+grace-lihopping --traj XDATCAR --ref POSCAR --species Li --timestep 2.0
+grace-lihopping --arrhenius --temps 600 800 1000 \
+                --trajs XDATCAR_600K XDATCAR_800K XDATCAR_1000K --ref POSCAR
+\end{lstlisting}
+\facts{a trajectory, and a \file{POSCAR} with the ideal sites}{\file{hop_events.dat}, \file{hop_statistics.dat}, \file{hop_network.dat}; with \opt{--arrhenius} also \file{arrhenius.dat}, \file{arrhenius.png}}{none}{\module{lihopping.py}}{grace-lihopping}
+\flow{XDATCAR\\POSCAR}{nearest site of each ion in each frame}{detect_hops}{rates and mean stay at each site}{compute_statistics}{which sites are connected}{compute_hop_network}{hop\_events.dat\\hop\_statistics.dat\\hop\_network.dat}
+
+\runin{Method} A jump counts only if the ion stays at the new site for at least \opt{--min_sojourn} frames. This removes ions that only shake across the border between two sites.
+
+\runin{Limits} The sites are fixed. If the framework itself changes, use \cmd{grace-diffusion}.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\tool{grace-qha}{Thermal expansion and phase changes}{Computes how a crystal expands, its heat capacity and stiffness at each temperature, and at which temperature one phase replaces another.}
+\begin{lstlisting}
+grace-qha --poscar POSCAR --supercell 4 4 4
+grace-qha --poscar POSCAR_alpha --compare POSCAR_beta --supercell 4 4 4 --tmax 600
+\end{lstlisting}
+\facts{\file{POSCAR}; a second one for \opt{--compare}}{\file{qha.dat}, \file{qha_volumes.dat}, \file{qha.png}, \file{qha_summary.txt}; with \opt{--compare} also \file{qha_compare.dat}}{any; default \mdl{GRACE-2L-OAM}. Needs phonopy}{\module{qha.py}}{grace-qha}
+\flow{POSCAR}{relax at 9 volumes}{relax}{phonons and free energy at each}{Vibrations}{lowest free energy at every $T$}{quasi_harmonic}{qha.dat\\qha\_summary.txt}
+
+\runin{Method} At each temperature the crystal takes the volume with the lowest free energy (quasi-harmonic approximation),
+\begin{equation}
+  G(T,P)=\min_V\Bigl[E(V)+\sum_{\nu}\Bigl(\tfrac12\hbar\omega_\nu+k_BT\ln\bigl(1-e^{-\hbar\omega_\nu/k_BT}\bigr)\Bigr)+PV\Bigr].
+\end{equation}
+
+\begin{figure}[H]\centering
+\includegraphics[width=.98\linewidth]{qha_tin.png}
+\caption[Expansion and phase change of tin]{Tin with \mdl{GRACE-2L-OAM}: expansion, heat capacity, and the free energy of the white phase relative to the grey one. It is zero at 378~K, where the phases change places. Measured: 286~K. No number of tin was fitted.}
+\label{fig:tin}
+\end{figure}
+
+\runin{Checked} Expansion, stiffness and heat capacity agree with phonopy's own quasi-harmonic code \cite{phonopy}.
+
+\runin{Limits} Phonons change with the volume only, so strongly anharmonic crystals and temperatures near melting are out of reach. Crystals with unstable phonons are refused. The summary says how far an energy error of 5~meV/atom would move the transition.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\tool{grace-kappa}{Thermal conductivity}{Drives a known heat flow through the crystal and measures the temperature difference that builds up.}
+\begin{lstlisting}
+grace-kappa --poscar POSCAR --temperature 300 --steps 200000
+\end{lstlisting}
+\facts{\file{POSCAR}: a cell that is long along $z$, with $a$ and $b$ perpendicular to it}{\file{kappa_summary.txt}, \file{temperature_profile.dat}, \file{temperature_profile.png}, \file{kappa_convergence.dat}, \file{CONTCAR_kappa}}{any; default \mdl{GRACE-2L-OAM}}{\module{thermal_conductivity.py}}{grace-kappa}
+\flow{POSCAR}{cut the cell into slabs along $z$}{MuellerPlatheNEMD}{MD; swap the fastest and slowest atoms of two slabs}{MuellerPlatheNEMD}{slope of the temperature}{MuellerPlatheNEMD}{temperature\_\\profile.dat\\kappa\_summary.txt}
+
+\runin{Method} Every \opt{--swap_interval} steps, the fastest atom of the cold slab and the slowest atom of the same element in the hot slab exchange their velocities along $z$ \cite{plathe}. The program itself carries the energy $\Delta E$ and therefore knows the heat flow. It runs both ways through the cell, hence the factor 2:
+\begin{equation}
+  J=\frac{\Delta E}{2\,t\,A},\qquad \kappa=\frac{J}{|dT/dz|}.
+\end{equation}
+
+\runin{Limits} The result grows with the length of the cell. Repeat it for longer cells and extrapolate. Check in \file{kappa_convergence.dat} that it has settled. There is no thermostat: the summary gives the mean temperature that was really reached. Units, exchange and formula are tested on known cases, but a complete run has not yet been compared with a known conductivity.
+
+% ═════════════════════════════════════════════════════════════════════════════
+\chapter{Tools that build and compare structures}\label{ch:struct}
+
+\tool{grace-dislocation}{Build a dislocation}{Shifts the atoms of a perfect crystal by the elastic field of an edge, screw or mixed dislocation.}
+\begin{lstlisting}
+grace-dislocation --poscar POSCAR --type screw --burgers 2.8 --relax
+grace-dislocation --poscar POSCAR --type edge --burgers 2.8 \
+                  --method anisotropic --elastic ELASTIC_Cij_GPa.dat
+\end{lstlisting}
+\facts{\file{POSCAR}, already repeated to the size you need; for the anisotropic field also \file{ELASTIC_Cij_GPa.dat} from \cmd{vasp-grace}}{\file{POSCAR_dislocation}, \file{dislocation_info.txt}}{only with \opt{--relax}}{\module{dislocation.py}}{grace-dislocation}
+\flow{POSCAR}{directions of the line and the slip plane}{miller_to_cartesian}{shift the atoms}{DislocationBuilder}{relax, if asked}{load_calculator}{POSCAR\_\\dislocation}
+
+\runin{Method} \texttt{isotropic} uses the formulas for a uniform solid; a screw dislocation gives $u_z=\frac{b}{2\pi}\arctan(y/x)$. \texttt{anisotropic} solves the elastic problem with all constants (Stroh). By default two dislocations of opposite sign are built, so that the cell stays periodic; \opt{--single} builds one.
+
+\begin{warnbox}
+The elastic constants are used only if \texttt{--method anisotropic} and \texttt{--elastic} are both given. With \texttt{--elastic} alone the field is isotropic, without a message.
+\end{warnbox}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\tool{grace-moire}{Build twisted layers}{Puts two copies of a layer on top of each other with a twist, in a cell that is exactly periodic.}
+\begin{lstlisting}
+grace-moire --scan --m_max 10                    # list the possible angles
+grace-moire --poscar POSCAR --m 5 --n 6 --gap 3.35 --relax
+\end{lstlisting}
+\facts{\file{POSCAR} of a single layer}{\file{POSCAR_moire}, \file{moire_info.txt}, \file{stacking_map.dat}, \file{stacking_map.png}}{only with \opt{--relax}}{\module{moire.py}}{grace-moire}
+\flow{POSCAR of\\one layer}{angle from $m$ and $n$}{csl_angle_hex}{stack and turn the layers}{build_bilayer}{which atoms sit on top of each other}{analyse_stacking}{POSCAR\_moire\\stacking\_map.dat}
+
+\runin{Method} Only some angles give a periodic cell. For a hexagonal lattice they are
+\begin{equation}
+  \cos\theta=\frac{m^2+4mn+n^2}{2\,(m^2+mn+n^2)},
+\end{equation}
+with $m^2+mn+n^2$ cells in each layer. For $m,n=5,6$ the angle is 6.01$^\circ$. The magic angle of graphene, 1.05$^\circ$, needs $m,n=31,32$ and has 11908 atoms.
+
+\runin{Limits} The two layers are identical. Forces between layers are weak, so check them against DFT before you trust small height differences.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\tool{grace-topology}{Rings and holes}{Describes a structure by the pieces, rings and holes that its atoms form. This also works when there is no symmetry, as in a glass.}
+\begin{lstlisting}
+grace-topology --poscar POSCAR --rmax 8.0 --pbc
+grace-topology --poscar POSCAR_crystal --compare POSCAR_glass --pbc
+\end{lstlisting}
+\facts{\file{POSCAR}, or \file{XDATCAR}}{\file{betti_curves.dat}, \file{betti_curves.png}, \file{persistence_diagram.dat}, \file{persistence_diagram.png}, \file{tda_summary.txt}}{none; the package gudhi makes rings and holes exact}{\module{topology.py}}{grace-topology}
+\flow{POSCAR}{distances between all atoms}{pbc_distance_matrix}{join atoms closer than $r$, for growing $r$}{compute_betti_curves_gudhi}{key numbers}{topological_fingerprint}{betti\_curves.dat\\tda\_summary.txt}
+
+\runin{Method} Atoms closer than $r$ are joined. As $r$ grows, the tool counts separate pieces ($\beta_0$), rings ($\beta_1$) and closed holes ($\beta_2$). The three curves are a fingerprint of the structure.
+
+\runin{Limits} Use \opt{--pbc} for crystals; without it, the edges of the cell count as surfaces. Without gudhi, rings are counted approximately and holes are only estimated.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\tool{grace-calibrate}{Correct the model with measurements}{Uses a few measured lattice constants and Raman or infrared lines to correct a model. No DFT and no training are needed.}
+\begin{lstlisting}
+grace-calibrate --measured data.txt
+grace-light --poscar POSCAR --model GRACE-3L-OMAT-large+calibration.json
+\end{lstlisting}
+\begin{minipage}[t]{.42\linewidth}
+\file{data.txt} has one block per crystal. The structure files hold the \emph{measured} cell and positions; lines are in cm$^{-1}$:
+\end{minipage}\hfill
+\begin{minipage}[t]{.52\linewidth}\vspace{-1.2em}
+\begin{lstlisting}
+rutile.vasp
+    raman     143 447 612 826
+    infrared  172 189 388 500
+zincblende.vasp
+    raman     271
+\end{lstlisting}
+\end{minipage}
+\facts{the text file above}{\file{calibration.json}, \file{calibrate_summary.txt}, \file{calibrate.dat}, \file{calibrate.png}}{the one to correct; default \mdl{GRACE-3L-OMAT-large}}{\module{calibrate.py}}{grace-calibrate}
+\flow{data.txt}{forces, stress and vibrations at the measured structure}{Crystal}{smallest correction that fits}{fit}{errors before and after}{before_after}{calibration.json}
+
+\runin{Method} $E=(1+a)\,E_{\rm GRACE}+\tfrac12\sum_{ij}g(r_{ij})$. The number $a$ removes a general softness, and $g$ is a small smooth function for each pair of elements. At the measured structure, forces and stress must vanish and the vibrations must have the measured frequencies. All of this is linear in $a$ and $g$, so one phonon calculation per crystal and linear algebra are enough.
+
+\begin{table}[H]\centering\small
+\caption{Crystals that were not used in the correction (fitted: rutile, calcite, zinc blende).}\label{tab:calib}
+\begin{tabular}{@{}llrr@{}}\toprule
+Crystal & Quantity & \mdl{GRACE-3L-OMAT-large} & Corrected \\\midrule
+Wurtzite ZnS & error of 4 Raman lines & 5.0~\% & 1.8~\% \\
+ & density & $-2.3$~\% & $-0.2$~\% \\
+Anatase TiO$_2$ & error of 6 Raman lines & 11.6~\% & 5.9~\% \\
+ & density & $-3.2$~\% & $-1.2$~\% \\
+Aragonite CaCO$_3$ & density & $-3.6$~\% & $+0.3$~\% \\\bottomrule
+\end{tabular}
+\end{table}
+
+\runin{Limits} It works for the elements in your data; others get only the factor $1+a$. Look at the column \texttt{left out} of the summary: each line is predicted there without using it. If it is worse than plain GRACE, the tool advises against the correction. Do not compare energies of different compositions with a corrected model.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\tool{grace-distinguish}{Which structure do I have?}{Takes two or more candidate structures and tells you which measurement separates them, and where to look.}
+\begin{lstlisting}
+grace-distinguish --poscars rutile.vasp anatase.vasp brookite.vasp
+\end{lstlisting}
+\facts{two or more \file{POSCAR}s}{\file{distinguish_summary.txt}, \file{distinguish.dat}, \file{distinguish.png}}{any; default \mdl{GRACE-2L-OAM}}{\module{distinguish.py}}{grace-distinguish}
+\flow{POSCAR of each\\candidate}{relax; diffraction, Raman and infrared lines}{predict}{nearest line of the other candidate}{compare}{rank the measurements}{report}{distinguish\_\\summary.txt}
+
+\runin{Method} A marker is a peak that one candidate has and the other has nowhere near. Its distance is divided by the expected error of both predictions: above 2 it is \emph{clear}, between 1 and 2 \emph{risky}, below 1 of \emph{no use}. Effects that symmetry forbids in one of the structures are exact.
+
+\begin{figure}[H]\centering
+\includegraphics[width=.86\linewidth]{distinguish_tio2.png}
+\caption[Three forms of TiO2 told apart]{Three forms of TiO$_2$ with \mdl{GRACE-2L-OAM}. The tool picks the diffraction peak at 30.5$^\circ$ to recognise brookite. It is the peak used in practice, measured at 30.8$^\circ$.}
+\label{fig:tio2}
+\end{figure}
+
+\runin{Limits} Seeing a marker rules out the other structure. Not seeing it proves little, because the tool does not predict how strong a Raman line is.
+
+% ═════════════════════════════════════════════════════════════════════════════
+\chapter{Tools for phonons and symmetry}\label{ch:phonons}
+
+Four tools use phonons at any wave vector and share the code in \module{phonon_tools.py}.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=6mm and 8mm,t/.style={act,text width=3.35cm,minimum height=17mm,font=\scriptsize}]
+  \node[data] (p) {POSCAR};
+  \node[act,right=of p,text width=4.0cm] (f) {\texttt{phonopy\_phonons}\\\scriptsize force constants in a supercell};
+  \node[key,right=of f,text width=4.6cm] (d) {eigensystem\\\normalfont\scriptsize $D(\mathbf q)\,\mathbf e=\omega^2\mathbf e$ at any $\mathbf q$};
+  \node[t] (b2) at ($(p.west)!.5!(d.east)+(-19.2mm,-26mm)$) {\textbf{grace-phonon-berry}\\Zak phase on a line, Berry curvature on a plane};
+  \node[t,left=3mm of b2] (b1) {\textbf{grace-topo-phonons}\\crossing points, their charge, how they move with $T$ or $P$};
+  \node[t,right=3mm of b2] (b3) {\textbf{grace-chiral-phonons}\\angular momentum: which modes rotate};
+  \node[t,right=3mm of b3] (b4) {\textbf{grace-symmetry}\\soft modes, distorted structures, insulator rule};
+  \draw[go] (p)--(f); \draw[go] (f)--(d);
+  \coordinate (bus) at ($(b2.north)+(0,5mm)$);
+  \draw[draw=ink!75] (d.south) |- (b1.north |- bus); \draw[draw=ink!75] (d.south |- bus) -- (b4.north |- bus);
+  \foreach \x in {b1,b2,b3,b4} \draw[go] (\x.north |- bus) -- (\x.north);
+\end{tikzpicture}
+\caption[Phonon tools and their shared solver]{Four tools share one solver. Without phonopy, and always in \cmd{grace-symmetry}, the force constants come from ASE.}
+\label{fig:zone}
+\end{figure}
+
+\begin{notebox}[Supercell]
+Two-layer GRACE models couple atoms up to about 12~\AA{} apart. A supercell that is too small gives false unstable modes: $\alpha$-quartz shows them between $\Gamma$ and A with $3\times3\times3$ cells and none with $2\times2\times6$. Take many cells along the direction that you study.
+\end{notebox}
+
+\tool{grace-symmetry}{Can it be an insulator, and is it stable?}{Checks whether the number of electrons and the symmetry of a crystal allow it to be a band insulator, and whether that symmetry survives relaxation, soft vibrations and temperature.}
+\begin{lstlisting}
+grace-symmetry --poscar POSCAR
+grace-symmetry --poscar POSCAR --md 300 --handoff    # with 300 K MD and VASP inputs
+\end{lstlisting}
+\facts{\file{POSCAR}}{\file{symmetry_report.txt}, \file{symmetry_report.json}, \file{soft_modes.dat}, \file{POSCAR_primitive}; with \opt{--md} also \file{POSCAR_md_average}, with \opt{--handoff} the folder \file{dft_handoff/}}{any; default \mdl{GRACE-2L-OAM}}{\module{symmetry_stability.py}}{grace-symmetry}
+\flow{POSCAR}{relax with the symmetry kept, apply the rule}{check_filling}{find soft vibrations}{phonons_at}{follow each one, apply the rule again}{analyse_soft_modes}{symmetry\_\\report.txt\\soft\_modes.dat}
+
+\runin{Method} A nonmagnetic crystal can be a band insulator only if its number of electrons per cell fits its space group. The rule is known for all 230 groups \cite{filling}. A soft vibration leads to a new structure with another symmetry, and sometimes a larger cell, so the answer can change.
+
+\runin{Checked} Silicon and tellurium are allowed, SrIrO$_3$ is forced to be a metal or semimetal, and cubic SrTiO$_3$ shows its known instabilities at the zone centre and corner.
+
+\runin{Limits} \emph{Allowed} does not mean that the crystal is an insulator; that needs DFT. Only vibrations that fit into the supercell (\opt{--supercell}) are seen.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\tool{grace-topo-phonons}{Weyl points of phonons}{Finds points where two phonon bands touch, gives each its topological charge, and follows it with temperature, pressure or strain.}
+\begin{lstlisting}
+grace-topo-phonons --poscar POSCAR --node 0 0 0 --node 0.5 0.5 0.5   # two points
+grace-topo-phonons --poscar POSCAR --search 16 --bands 3 3           # whole zone
+grace-topo-phonons --poscar POSCAR --node 0 0 0 --temperature 100 300 600
+\end{lstlisting}
+\facts{\file{POSCAR}}{\file{phonon_topo_summary.txt}, \file{phonon_topo_bands.png}, \file{phonon_crossings.dat}, \file{phonon_nodes.dat}; along a path also \file{weyl_trajectories.dat} or \texttt{nodes\_vs\_*.dat}}{any; default \mdl{GRACE-2L-OAM}}{\module{topological_phonons.py}}{grace-topo-phonons}
+\flow{POSCAR}{force constants}{phonopy_phonons}{search the zone for touching bands}{find_nodes}{charge on a small sphere}{node_chern}{phonon\_nodes.dat\\phonon\_topo\_\\summary.txt}
+
+\runin{Method} The sphere around the point is covered with a mesh, and the Berry flux of all mesh cells is added \cite{fukui}:
+\begin{equation}
+  C=\frac{1}{2\pi}\sum_{\square}F_\square,\qquad F_\square=-\arg\,(U_1U_2U_3U_4),\qquad U=\frac{\det\langle u(\mathbf q)|u(\mathbf q')\rangle}{|\det\langle u(\mathbf q)|u(\mathbf q')\rangle|}.
+\end{equation}
+The result is a whole number, $\pm1$ for a Weyl point. All charges in the zone must add up to zero, and \opt{--search} uses this to tell whether it missed one. With \opt{--temperature}, the force constants are fitted to MD at each temperature \cite{tdep,symfc}.
+
+\runin{Checked} Model systems with known charges; CoSi has charge 2 at $\Gamma$ and at R, as published and measured \cite{cosi1,cosi2}.
+
+\runin{Limits} Take small steps in pressure and strain, or points jump to their neighbours; the summary calls this \emph{merged}. If the charges do not add up to zero, use a denser \opt{--search} or more \opt{--max_seeds}.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\tool{grace-phonon-berry}{Zak phase and Berry curvature}{Computes the geometric phase of each phonon band along a line through the zone, and its curvature on a plane.}
+\begin{lstlisting}
+grace-phonon-berry --poscar POSCAR --path GXG
+grace-phonon-berry --poscar POSCAR --curvature --nkx 30 --nky 30
+\end{lstlisting}
+\facts{\file{POSCAR}}{\file{phonon_zak.dat}, \file{phonon_zak.png}, \file{phonon_berry_summary.txt}; with \opt{--curvature} also \file{phonon_berry_curv.dat}, \file{phonon_chern.dat}, \file{phonon_chern.png}}{any; default \mdl{GRACE-2L-OAM}}{\module{phonon_berry.py}}{grace-phonon-berry}
+\flow{POSCAR}{force constants}{phonopy_phonons}{phase along the line}{compute_zak_phases}{curvature on a plane}{compute_berry_curvature_2d}{phonon\_zak.dat\\phonon\_chern.dat}
+
+\runin{Method} Band $n$ collects a phase on its way through the zone:
+\begin{equation}
+  \gamma_n=-\,\mathrm{Im}\,\ln\prod_{j}\langle u_n(\mathbf k_j)|u_n(\mathbf k_{j+1})\rangle .
+\end{equation}
+The phase of a band is 0 (trivial) or $\pi$ (topological) if the crystal has inversion symmetry.
+
+\runin{Checked} On the plane $k_z=0$ of CoSi the total is exactly zero for all 24 bands, as time reversal requires.
+
+\runin{Limits} Bands that touch along the line have no phase of their own.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\tool{grace-chiral-phonons}{Rotating vibrations}{Finds vibrations in which the atoms go round in circles, and the sense of the rotation.}
+\begin{lstlisting}
+grace-chiral-phonons --poscar POSCAR --path GA --supercell 2 2 6
+grace-chiral-phonons --poscar POSCAR --q 0 0 0.25          # every mode at one point
+\end{lstlisting}
+\facts{\file{POSCAR}, relaxed primitive cell}{\file{chiral_phonons.txt}, \file{chiral_phonons.dat}, \file{chiral_phonons.png}}{any; default \mdl{GRACE-2L-OAM}}{\module{chiral_phonons.py}}{grace-chiral-phonons}
+\flow{POSCAR}{force constants}{phonopy_phonons}{angular momentum of each mode}{angular_momentum}{is the crystal handed?}{chirality_report}{chiral\_phonons.txt\\chiral\_phonons.png}
+
+\runin{Method} The angular momentum of a mode, in units of $\hbar$ \cite{zhangniu}, is
+\begin{equation}
+  l_\alpha=\sum_\kappa \mathbf e_\kappa^{*}\cdot M_\alpha\,\mathbf e_\kappa,\qquad (M_\alpha)_{\beta\gamma}=-i\,\epsilon_{\alpha\beta\gamma}.
+\end{equation}
+The plot shows its part along the direction of travel, the helicity. Two mirror-image crystals have the same frequencies and opposite helicities.
+
+\begin{figure}[H]\centering
+\includegraphics[width=.50\linewidth]{chiral_quartz.png}
+\caption[Helicity of the phonons of quartz]{$\alpha$-quartz with \mdl{GRACE-2L-OAM}. The colour is the helicity. The mode at 3.0~THz is almost a perfect circle ($+0.97$).}
+\label{fig:quartz}
+\end{figure}
+
+\runin{Limits} Modes with equal frequency can be mixed freely, so only single modes are ranked. The splitting of polar vibrations is missing, because the potential has no charges.
+
+% ═════════════════════════════════════════════════════════════════════════════
+\chapter{Tools for light and vibrations}\label{ch:light}
+
+Light acts on vibrations in which all cells move together. The class \fn{GammaModes} computes them once, with the full symmetry of the crystal, and five tools build on it.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=6mm and 6mm,t/.style={act,text width=2.45cm,minimum height=19mm,font=\scriptsize}]
+  \node[data] (p) {POSCAR};
+  \node[act,right=of p,text width=2.6cm] (r) {\texttt{primitive}, \texttt{relax}\\\scriptsize symmetry kept};
+  \node[key,right=of r,text width=6.9cm] (g) {GammaModes\\\normalfont\scriptsize forces for $\pm\delta$ of every atom, made exactly symmetric;\\frequencies, groups of equal frequency,\\which vibrations light can drive};
+  \node[t] (b3) at ($(p.west)!.5!(g.east)+(0,-27mm)$) {\textbf{grace-compute}\\all couplings, then pulses as bits: which logic?};
+  \node[t,left=3mm of b3] (b2) {\textbf{grace-choreography}\\pairs of modes that circle in step};
+  \node[t,left=3mm of b2] (b1) {\textbf{grace-light}\\push on other modes, new shape in the pulse};
+  \node[t,right=3mm of b3] (b4) {\textbf{grace-calibrate}\\compare with measured lines, correct the model};
+  \node[t,right=3mm of b4] (b5) {\textbf{grace-distinguish}\\lines of each candidate, best measurement};
+  \draw[go] (p)--(r); \draw[go] (r)--(g);
+  \coordinate (bus) at ($(b3.north)+(0,5mm)$);
+  \draw[draw=ink!75] (g.south) |- (b1.north |- bus); \draw[draw=ink!75] (g.south |- bus) -- (b5.north |- bus);
+  \foreach \x in {b1,b2,b3,b4,b5} \draw[go] (\x.north |- bus) -- (\x.north);
+\end{tikzpicture}
+\caption[One calculation, five tools]{One calculation of the vibrations feeds five tools. \cmd{grace-calibrate} and \cmd{grace-distinguish} are described in Chapter~\ref{ch:struct}.}
+\label{fig:gamma}
+\end{figure}
+
+\begin{notebox}[Predictions]
+The results of this chapter are predictions. Where a comparison with experiment or DFT exists, it is stated. The strength of the light needs charges (Born charges) from DFT, which a potential does not have. The tools therefore start from the energy that the crystal absorbs.
+\end{notebox}
+
+\tool{grace-light}{What a laser pulse does to a crystal}{Predicts the structure that a crystal takes while a pulse shakes one of its vibrations, and whether it becomes handed.}
+\begin{lstlisting}
+grace-light --poscar POSCAR                                     # every vibration
+grace-light --poscar POSCAR --pol 1 0 0 --charges P=5 B=3 O=-2  # light along x
+\end{lstlisting}
+\facts{\file{POSCAR}}{\file{light_summary.txt}, \file{light.dat}, \file{light_couplings.dat}, \file{light.png}, \texttt{light\_modes/POSCAR\_*}}{any; default \mdl{GRACE-2L-OAM}}{\module{light.py}}{grace-light}
+\flow{POSCAR}{vibrations that light can drive}{GammaModes}{push on all others, from forces at $+Q$, $0$, $-Q$}{respond}{new symmetry, handedness}{symmetry_after}{light\_summary.txt\\light\_modes/}
+
+\runin{Method} The pulse shakes one vibration $Q$. Because the crystal is not perfectly springy, this pushes the others to a new mean position (nonlinear phononics \cite{forst,romao}):
+\begin{equation}
+  V=\dots+g_k\,Q^2Q_k,\qquad \langle Q_k\rangle=-\frac{g_k\,\langle Q^2\rangle}{\omega_k^2}.
+\end{equation}
+The absorbed energy (\opt{--energy}) fixes $\langle Q^2\rangle$.
+
+\runin{Checked} BPO$_4$ is not handed at rest and becomes handed in a pulse, as measured in 2025 \cite{zeng}. Its 16 couplings agree with DFT \cite{zhu} in their relative signs and typically within a factor of 1.5. Treat displacements as good to about a factor of two.
+
+\runin{Limits} Fixed cell, one vibration driven exactly at its frequency, no excited electrons. The tool warns about soft vibrations and too large amplitudes.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\tool{grace-choreography}{Order that lies in the motion}{Finds vibrations of cubic crystals whose motion has more symmetry than any snapshot of it: the atoms circle around all four threefold axes at once, in step.}
+\begin{lstlisting}
+grace-choreography --sites                     # where to look; no structure needed
+grace-choreography --poscar POSCAR --lifetime
+\end{lstlisting}
+\facts{\file{POSCAR} of a cubic crystal}{\file{choreography_summary.txt}, \file{choreography.dat}, \file{choreography.png}, \texttt{choreography\_*.xyz} (movies)}{any; default \mdl{GRACE-2L-OMAT-large-ft-E}. \opt{--lifetime} needs phonopy}{\module{choreography.py}}{grace-choreography}
+\flow{POSCAR}{sites that allow the dance}{host_sites}{pairs of modes that keep all symmetry}{dances}{how long, how to start, how to see}{describe}{choreography\_\\summary.txt}
+
+\runin{Method} Such order was proposed for satellites and left open for matter \cite{boyle}. In a vibration with two equal frequencies, $a\cos\omega t+b\sin\omega t$, every operation of a cubic crystal only shifts the time or reverses it. All 36 cubic space groups have sites that allow the dance. It follows from symmetry alone, without a model.
+
+\begin{figure}[H]\centering
+\includegraphics[width=.80\linewidth]{choreography.png}
+\caption[The dance of sulfur in pyrite]{Pyrite. Left: the circles of the sulfur atoms; the iron atoms stand still. Right: three Bragg peaks that brighten one after the other during one round.}
+\label{fig:dance}
+\end{figure}
+
+\runin{Accuracy} In pyrite the dance that light can start comes out at 305~cm$^{-1}$; measured is 344 \cite{pyrite}. The measured line width guarantees about 30 rounds. The hundreds of rounds that the tool predicts are not confirmed.
+
+\runin{Limits} Cubic crystals only. Defects, isotopes, electrons and spins are not included; they shorten the dance. For other crystals use \cmd{grace-chiral-phonons}.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\tool{grace-compute}{Logic with light pulses}{Treats the crystal as a small computer: pulses are the bits, the vibrations mix them, and the answer is read from the motion of the atoms.}
+\begin{lstlisting}
+grace-compute --poscar POSCAR --quality 50
+grace-compute --poscar POSCAR --verify         # compare with the potential itself
+\end{lstlisting}
+\facts{\file{POSCAR}, up to 10 atoms (\opt{--max_atoms})}{\file{compute_summary.txt}, \file{compute.dat}, \file{compute_modes.dat}, \file{compute.png}}{any; default \mdl{GRACE-2L-OAM}}{\module{compute.py}}{grace-compute}
+\flow{POSCAR}{all cubic and quartic couplings}{Lattice}{motion under random bits}{drive}{read the answer with fixed weights}{readout}{compute\_\\summary.txt}
+
+\runin{Method} The atoms remember earlier pulses while they ring, and the couplings multiply them (reservoir computing \cite{jaeger}). Symmetry sets the rules: if an operation of the crystal reverses the driven vibration, every other one is even or odd under it. Even ones can hold XOR, odd ones memory and majority votes.
+
+\begin{figure}[H]\centering
+\includegraphics[width=.66\linewidth]{compute_bpo4.png}
+\caption[XOR in BPO4]{BPO$_4$ with \mdl{GRACE-2L-OAM}: accuracy of XOR for each light frequency and each vibration that is read. Only vibrations that symmetry allows (+) solve it. 50~\% is a guess.}
+\label{fig:xor}
+\end{figure}
+
+\runin{Checked} In a model crystal the rule holds to $10^{-14}$. Without the couplings, XOR falls to a guess. With \opt{--verify}, the driven vibration of the tested crystals agrees with the potential within 0.2 to 15~\%.
+
+\runin{Limits} As far as we know, nobody has measured this yet. The whole lit volume moves as one, the lifetime (\opt{--quality}) is an input, and heating by a long pulse train is not included.
+% ═════════════════════════════════════════════════════════════════════════════
+\chapter{Accuracy}\label{ch:accuracy}
+
+This chapter collects the comparisons that were made with vasp-grace. They tell you which size of error to expect. They do not replace a check for your own material.
+
+\begin{table}[H]\centering\small
+\caption{GRACE and experiment. Nothing was fitted to these crystals.}\label{tab:exp}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}Xrrl@{}}\toprule
+Quantity & GRACE & Measured & Model \\\midrule
+Silicon, lattice constant & 5.447~\AA & 5.431~\AA & \mdl{GRACE-2L-OMAT} \\
+CoSi, lattice constant & 4.436~\AA & 4.443~\AA & \mdl{GRACE-2L-OAM} \\
+MnTe$_2$, lattice constant & 2.7~\% too small & & \mdl{GRACE-2L-OMAT-large-ft-E} \\
+Oxides, calcite, ZnS: density & 2--3~\% too low & & \mdl{GRACE-2L-OAM} \\\midrule
+Silicon, optical vibration & 496~cm$^{-1}$ & 520~cm$^{-1}$ & \mdl{GRACE-2L-OMAT} \\
+16 Raman lines of four crystals & 9~\% typical error & & \mdl{GRACE-2L-OAM} \\
+Pyrite, vibration & 305~cm$^{-1}$ & 344~cm$^{-1}$ & \mdl{GRACE-2L-OMAT-large-ft-E} \\
+MnTe$_2$, vibration & 82~cm$^{-1}$ & 108~cm$^{-1}$ & \mdl{GRACE-2L-OMAT-large-ft-E} \\\midrule
+Copper, barrier of a vacancy & 0.746~eV & 0.70~eV & \mdl{GRACE-2L-OAM} \\
+Aluminium, expansion at 300~K & $79\cdot10^{-6}$/K & $69\cdot10^{-6}$/K & \mdl{GRACE-2L-OAM} \\
+MgO, expansion at 300~K & $41\cdot10^{-6}$/K & $31\cdot10^{-6}$/K & \mdl{GRACE-2L-OAM} \\
+Tin, grey to white phase & 378~K & 286~K & \mdl{GRACE-2L-OAM} \\
+Brookite, marker peak & 30.5$^\circ$ & 30.8$^\circ$ & \mdl{GRACE-2L-OAM} \\\bottomrule
+\end{tabularx}
+\end{table}
+
+Two trends stand out. Crystals come out slightly too large, and vibrations too slow. This is typical for general-purpose potentials \cite{deng}. MnTe$_2$ is an exception in size and shows the largest errors: it is magnetic, and the model knows nothing about magnetism.
+
+\begin{table}[H]\centering\small
+\caption{The methods against independent codes and exact answers.}\label{tab:methods}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X@{}}\toprule
+Command & Check \\\midrule
+\cmd{grace-qha} & agrees with the quasi-harmonic code of phonopy; $S=-dG/dT$ and $V=dG/dP$ hold \\
+\cmd{grace-diffusion} & random walkers with known diffusion, conductivity and activation energy \\
+\cmd{grace-topo-phonons} & model bands with charges $\pm1$, $\pm2$ and $(+2,0,-2)$; charges of CoSi as published \\
+\cmd{grace-choreography} & widths of the silicon line agree with phono3py within 4~\% for the same forces \\
+\cmd{grace-light} & couplings of BPO$_4$ against DFT: right relative signs, typically within a factor of 1.5; MD of a model crystal agrees within 0.1~\% \\
+\cmd{grace-compute} & the symmetry rule holds to $10^{-14}$ in a model crystal \\
+\cmd{grace-distinguish} & diffraction intensities against pymatgen: within 5 points of 100 \\
+\cmd{grace-finetune} & its reader agrees with ASE on 51 VASP output files \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\runin{What helps} \cmd{grace-calibrate} for vibrations and density if measured values exist, \cmd{grace-finetune} if you have DFT data, and an \texttt{fp64} model for phonons.
+
+% ═════════════════════════════════════════════════════════════════════════════
+\chapter{Troubleshooting}\label{ch:trouble}
+
+\begin{table}[H]\centering\small
+\caption{Common problems.}\label{tab:trouble}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{4.4cm}>{\raggedright\arraybackslash}p{5.1cm}>{\raggedright\arraybackslash}X@{}}\toprule
+You see & Reason & What to do \\\midrule
+A tag in the \file{INCAR} has no effect & two tags on one line, or a tag that is not in Table~\ref{tab:incar} & one tag per line; compare with the table \\
+A single point instead of a relaxation & \texttt{NSW} or \texttt{IBRION} is missing & set both \\
+The frequencies belong to another crystal & \file{phonon/} is left over from an earlier run & new folder \\
+Vibrations below zero in a stable crystal & not relaxed well, supercell too small, or rounding & relax with \texttt{EDIFFG = -0.001}; larger supercell; an \texttt{fp64} model \\
+Strange structures from an MD run in a tool & the cell changed (\texttt{ISIF = 3}) & repeat the run with \texttt{ISIF = 2} \\
+The MD run blows up & time step too long & \cmd{grace-check} with your \opt{--timestep} and \opt{--temperature} \\
+The model cannot be downloaded & no internet on the compute node & \texttt{grace\_models download} on the login node \\
+Out of memory on the graphics card & cell or batch too large & smaller cell, a \texttt{1L} or \texttt{FS} model; for training a smaller \opt{--batch} \\
+\texttt{grace-qha needs phonopy} & optional package missing & \texttt{pip install -e ".[condmat]"} \\
+Results differ between two models & normal; it shows the size of the error & compare trends within one model \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{notebox}[One folder per run]
+\file{OUTCAR}, \file{CONTCAR}, \file{OSZICAR} and \file{XDATCAR} are overwritten without a question.
+\end{notebox}
+
+If something still looks wrong, open an issue at \url{https://github.com/Asif-Iqbal-Bhatti/vasp-grace-tensorpotential/issues} with the command, the input files and the full output.
+
+% ═════════════════════════════════════════════════════════════════════════════
+\chapter{Add your own tool}\label{ch:own}
+
+A new tool is one file with a \fn{main} function. This complete example computes the energy at several volumes:
+
+\begin{lstlisting}[language=Python,keywordstyle=\bfseries,commentstyle=\color{fileline}]
+"""Energy of a crystal at several volumes. Usage: grace-eos --poscar POSCAR"""
+import argparse
+from ase.io import read
+from vasp_grace.calculator import load_calculator, DEFAULT_MODEL
+
+def main():
+    p = argparse.ArgumentParser(description="Energy at several volumes.")
+    p.add_argument("--poscar", default="POSCAR")
+    p.add_argument("--model", default=DEFAULT_MODEL)
+    args = p.parse_args()
+    atoms, calc = read(args.poscar, format="vasp"), load_calculator(args.model)
+    with open("eos.dat", "w") as f:
+        for x in (0.96, 0.98, 1.00, 1.02, 1.04):
+            a = atoms.copy()
+            a.set_cell(atoms.cell * x ** (1 / 3), scale_atoms=True)
+            a.calc = calc
+            print(f"{a.get_volume():10.4f} {a.get_potential_energy():14.6f}", file=f)
+
+if __name__ == "__main__":
+    main()
+\end{lstlisting}
+
+\begin{enumerate}
+\item Save it as \texttt{src/vasp\_grace/eos.py}.
+\item Add \texttt{grace-eos = "vasp\_grace.eos:main"} below \texttt{[project.scripts]} in \texttt{pyproject.toml} and run \texttt{pip install -e .} again.
+\item Add a test to \texttt{tests/test\_modules.py} with an answer you know in advance: a formula, a symmetry, or a second method.
+\item Run \texttt{python tests/test\_modules.py}. GitHub runs the tests that need no GRACE model after every push, with the oldest and the newest supported packages.
+\item Run \texttt{python docs/manual/options.py}. It rebuilds the option tables of this manual from the code.
+\end{enumerate}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\appendix
+\chapter{\texttt{INCAR} tags}\label{app:incar}
+
+\begin{table}[H]\centering\small
+\caption{All tags that \cmd{vasp-grace} reads. Every other tag is ignored.}\label{tab:incar}
+\begin{tabularx}{\linewidth}{@{}llX@{}}\toprule
+Tag & Default & Meaning \\\midrule
+\incar{GRACE_MODEL} & \mdl{GRACE-2L-OAM} & name or path of the model (Section~\ref{sec:load}) \\
+\incar{IBRION} & \texttt{-1} & \texttt{-1} single point, \texttt{0} MD, \texttt{1} relaxation with LBFGS, \texttt{2} relaxation with FIRE, \texttt{5} or \texttt{6} phonons; \texttt{7} and \texttt{8} stop with an error \\
+\incar{NSW} & \texttt{0} & largest number of steps; \texttt{0} is a single point \\
+\incar{ISIF} & \texttt{3} & which parts may change (Table~\ref{tab:md}); with phonons, 3 or more adds the elastic constants \\
+\incar{EDIFFG} & \texttt{-0.01} & relaxation stops when all forces are below this value, in eV/\AA. A positive value is replaced by 0.05~eV/\AA \\
+\incar{POTIM} & \texttt{1.0} / \texttt{0.015} & MD: time step in fs. Phonons: displacement in \AA, used if between 0 and 0.2 \\
+\incar{TEBEG} & \texttt{300} & temperature in K \\
+\incar{MDALGO} & \texttt{0} & thermostat (Table~\ref{tab:md}) \\
+\incar{LPHON_DISPERSION} & \texttt{.FALSE.} & write the phonon bands \\
+\incar{PHON_DOS} & \texttt{0} & above 0: write the phonon density of states \\
+\incar{PHON_NEDOS} & \texttt{1000} & number of points of the density of states \\
+\incar{PHON_SIGMA} & \texttt{0.001} & its broadening in eV \\
+\incar{NFREE} & \texttt{2} & only 2 is possible: displacements $+\delta$ and $-\delta$ \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\incar{LEPSILON} and \incar{LCALCEPS} are recognised but only give a warning, because the potential has no charges. Text after \texttt{\#} or \texttt{!} is a comment.
+
+\chapter{Options of all commands}\label{app:options}
+These tables are generated from the code. \texttt{-{}-help} shows the same text. \emph{Off} marks a switch that takes no value.
+
+\input{options.tex}
+
+\chapter{Output files}\label{app:files}
+
+{\small\renewcommand{\arraystretch}{1.03}
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{4.9cm}>{\raggedright\arraybackslash}p{10.8cm}@{}}
+\caption{What is in the main output files. The first lines of every table name its columns.}\label{tab:files}\\\toprule
+File & Content \\\midrule\endfirsthead\toprule File & Content \\\midrule\endhead\bottomrule\endfoot
+\multicolumn{2}{@{}l}{\cmd{vasp-grace}} \\
+\file{OUTCAR} & energy, positions, forces and stress of every step \\
+\file{OSZICAR} & one line per step: energy, for MD also the temperature \\
+\file{CONTCAR} & the latest structure \\
+\file{XDATCAR} & positions of every step, with the first cell only \\
+\file{grace_opt.log}, \file{grace_opt.traj} & log and trajectory of a relaxation, in the format of ASE \\
+\file{phonon_gamma.dat} & vibrations at the zone centre: eV, THz, cm$^{-1}$ \\
+\file{phonon_band.png}, \file{phonon_dos.dat} & phonon bands; density of states \\
+\file{force_constants.npy} & force constants, for Python \\
+\file{ELASTIC_Cij_GPa.dat} & elastic constants in GPa; \file{ELASTIC_fit_info.txt} tells how well the fit worked \\\midrule
+\multicolumn{2}{@{}l}{Trust and training} \\
+\file{check_report.txt} & each check with its value, limit and result \\
+\file{uncertainty_log.dat} & uncertainty of each structure \\
+\file{data_report.txt}, \file{report.txt} & which runs were used for what; errors before and after training \\
+\file{MC_energies.dat} & step, energy, accepted or not, uncertainty \\\midrule
+\multicolumn{2}{@{}l}{Motion and heat} \\
+\file{neb.dat} & image, length along the path, energy, largest force, $\gamma$ \\
+\file{diffusion.dat} & temperature, $D^{*}$, $D_\sigma$, conductivities, Haven ratio, errors \\
+\file{hop_events.dat} & frame, ion, from site, to site, distance \\
+\file{hop_statistics.dat} & jumps, rate and mean stay for each site \\
+\file{qha.dat} & temperature, volume, cell, expansion, stiffness, heat capacities, entropy, free energy \\
+\file{temperature_profile.dat} & temperature along the cell \\\midrule
+\multicolumn{2}{@{}l}{Structures} \\
+\file{dislocation_info.txt}, \file{moire_info.txt} & how the structure was built \\
+\file{stacking_map.dat} & position and stacking of each atom of the upper layer \\
+\file{betti_curves.dat} & distance, pieces, rings, holes \\
+\file{calibration.json} & the correction; use it as \texttt{NAME+calibration.json} \\
+\file{distinguish.dat} & every diffraction peak, Raman and infrared line \\\midrule
+\multicolumn{2}{@{}l}{Phonons and light} \\
+\file{soft_modes.dat} & wave vector, frequency, new symmetry and verdict of each soft vibration \\
+\file{phonon_nodes.dat} & position, frequency and charge of each touching point \\
+\file{phonon_zak.dat} & phase and class of each band \\
+\file{chiral_phonons.dat} & wave vector, band, frequency, angular momentum \\
+\file{light.dat}, \file{light_couplings.dat} & displacements under each pump; couplings $g_k$ \\
+\file{choreography.dat} & circle and angular momentum of each atom \\
+\file{compute.dat} & memory and accuracy for each light frequency; \file{compute_modes.dat}: for each vibration \\
+\end{longtable}}
+
+\chapter{Units and conventions}\label{app:units}
+
+\begin{table}[H]\centering\small
+\caption{Units in input and output.}\label{tab:units}
+\begin{tabularx}{\linewidth}{@{}lX@{}}\toprule
+Quantity & Unit \\\midrule
+Energy, force & eV, eV/\AA \\
+Stress & kB in \file{OUTCAR}, GPa elsewhere \\
+Time & fs for time steps, ps for \opt{--equil} and \opt{--pulse} \\
+Frequency & THz (not multiplied by $2\pi$); cm$^{-1}$ where lines are compared with Raman or infrared \\
+Wave vector & fractions of the reciprocal cell for \opt{--node} and \opt{--q}; 1/\AA{} without $2\pi$ for \opt{--sphere_r} \\
+Phonon angular momentum & $\hbar$ \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]\centering\small
+\caption{Conversions.}\label{tab:conv}
+\begin{tabular}{@{}ll@{}}\toprule
+1 THz & 33.356 cm$^{-1}$ = 4.1357 meV \\
+1 eV/\AA$^3$ & 160.22 GPa = 1602.2 kB \\
+1 GPa & 10 kB \\
+1 eV per atom & 96.485 kJ/mol \\\bottomrule
+\end{tabular}
+\end{table}
+
+\runin{Stress} Negative values mean that the crystal is compressed (ASE). VASP uses the opposite sign.
+
+\runin{Unstable vibrations} An imaginary frequency is written as a negative number.
+
+\runin{Bloch waves} $e^{+i\mathbf q\cdot\mathbf R}$, as in phonopy. The Berry connection is $i\langle u|\nabla u\rangle$, and spheres have their normal pointing outwards.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\begin{thebibliography}{99}\small\setlength{\itemsep}{2pt}
+\addcontentsline{toc}{chapter}{References}
+\bibitem{grace} A.~Bochkarev, Y.~Lysogorskiy, R.~Drautz, \href{https://doi.org/10.1103/PhysRevX.14.021036}{Phys.\ Rev.\ X \textbf{14}, 021036 (2024)}. The GRACE potentials.
+\bibitem{ase} A.~H.~Larsen et al., \href{https://doi.org/10.1088/1361-648X/aa680e}{J.\ Phys.\ Condens.\ Matter \textbf{29}, 273002 (2017)}. ASE.
+\bibitem{phonopy} A.~Togo, L.~Chaput, T.~Tadano, I.~Tanaka, \href{https://doi.org/10.1088/1361-648X/acd831}{J.\ Phys.\ Condens.\ Matter \textbf{35}, 353001 (2023)}. phonopy.
+\bibitem{deng} B.~Deng et al., \href{https://doi.org/10.1038/s41524-024-01500-6}{npj Comput.\ Mater.\ \textbf{11}, 9 (2025)}. Universal potentials are too soft.
+\bibitem{neb} G.~Henkelman, B.~P.~Uberuaga, H.~J\'onsson, \href{https://doi.org/10.1063/1.1329672}{J.\ Chem.\ Phys.\ \textbf{113}, 9901 (2000)}. Climbing image.
+\bibitem{idpp} S.~Smidstrup et al., J.\ Chem.\ Phys.\ \textbf{140}, 214106 (2014). First guess of a path.
+\bibitem{vineyard} G.~H.~Vineyard, J.\ Phys.\ Chem.\ Solids \textbf{3}, 121 (1957). Rate of jumps.
+\bibitem{plathe} F.~M\"uller-Plathe, \href{https://doi.org/10.1063/1.473271}{J.\ Chem.\ Phys.\ \textbf{106}, 6082 (1997)}. Heat flow by swapping velocities.
+\bibitem{filling} H.~Watanabe, H.~C.~Po, M.~P.~Zaletel, A.~Vishwanath, \href{https://doi.org/10.1103/PhysRevLett.117.096404}{Phys.\ Rev.\ Lett.\ \textbf{117}, 096404 (2016)}. Electron count and symmetry.
+\bibitem{fukui} T.~Fukui, Y.~Hatsugai, H.~Suzuki, \href{https://doi.org/10.1143/JPSJ.74.1674}{J.\ Phys.\ Soc.\ Jpn.\ \textbf{74}, 1674 (2005)}. Chern numbers on a mesh.
+\bibitem{tdep} O.~Hellman et al., Phys.\ Rev.\ B \textbf{87}, 104111 (2013). Force constants from MD.
+\bibitem{symfc} A.~Seko, A.~Togo, Phys.\ Rev.\ B \textbf{110}, 214302 (2024). symfc.
+\bibitem{cosi1} T.~Zhang et al., Phys.\ Rev.\ Lett.\ \textbf{120}, 016401 (2018). Double-Weyl phonons, theory.
+\bibitem{cosi2} H.~Miao et al., Phys.\ Rev.\ Lett.\ \textbf{121}, 035302 (2018). Double-Weyl phonons, experiment.
+\bibitem{zhangniu} L.~Zhang, Q.~Niu, \href{https://doi.org/10.1103/PhysRevLett.112.085503}{Phys.\ Rev.\ Lett.\ \textbf{112}, 085503 (2014)}. Angular momentum of phonons.
+\bibitem{forst} M.~F\"orst et al., \href{https://doi.org/10.1038/nphys2055}{Nat.\ Phys.\ \textbf{7}, 854 (2011)}. Nonlinear phononics.
+\bibitem{romao} C.~P.~Romao, D.~M.~Juraschek, \href{https://doi.org/10.1021/acsnano.4c05978}{ACS Nano \textbf{18}, 29550 (2024)}. Handedness from phonons.
+\bibitem{zeng} Z.~Zeng et al., \href{https://doi.org/10.1126/science.adr4713}{Science \textbf{387}, 431 (2025)}. Handed BPO$_4$, experiment.
+\bibitem{zhu} Zhu et al., \href{https://arxiv.org/abs/2606.31356}{arXiv:2606.31356 (2026)}. Couplings of BPO$_4$ from DFT.
+\bibitem{boyle} L.~Boyle, J.~Y.~Khoo, K.~Smith, \href{https://doi.org/10.1103/PhysRevLett.116.015503}{Phys.\ Rev.\ Lett.\ \textbf{116}, 015503 (2016)}. Choreographic crystals.
+\bibitem{pyrite} Chen et al., \href{https://doi.org/10.3390/min12030332}{Minerals \textbf{12}, 332 (2022)}. Raman lines of pyrite.
+\bibitem{jaeger} H.~Jaeger, H.~Haas, \href{https://doi.org/10.1126/science.1091277}{Science \textbf{304}, 78 (2004)}. Reservoir computing.
+\end{thebibliography}
+The full list, with the sources of the measured values, is in the \href{https://github.com/Asif-Iqbal-Bhatti/vasp-grace-tensorpotential/blob/main/docs/guide/references.md}{online references}.
+
+\end{document}

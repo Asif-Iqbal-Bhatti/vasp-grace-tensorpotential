@@ -192,7 +192,8 @@ def main():
     p.add_argument("--nve_steps", type=int, default=500, help="Length of the NVE test; 0 skips it (default: 500).")
     p.add_argument("--min_atoms", type=int, default=32,
                    help="Repeat a smaller cell up to at least this many atoms (default: 32).")
-    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--seed", type=int, default=0,
+                   help="Seed of the random displacements and velocities (default: 0).")
     args = p.parse_args()
     if not os.path.exists(args.poscar):
         print(f"Error: {args.poscar} not found."); sys.exit(1)

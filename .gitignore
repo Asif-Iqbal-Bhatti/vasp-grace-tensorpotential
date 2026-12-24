@@ -84,3 +84,12 @@ nve_*.xyz
 
 # marimo session cache
 __marimo__/
+
+# LaTeX
+docs/manual/*.aux
+docs/manual/*.log
+docs/manual/*.out
+docs/manual/*.toc
+docs/manual/*.synctex.gz
+docs/manual/*.fls
+docs/manual/*.fdb_latexmk

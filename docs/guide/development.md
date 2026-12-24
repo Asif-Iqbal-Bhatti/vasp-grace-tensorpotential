@@ -25,6 +25,8 @@ The first use of a GRACE foundation model downloads it to `~/.cache/grace/`.
 
 ## How it fits together
 
+The [manual](../manual/vasp-grace-manual.pdf) shows the workflow of every part in diagrams. To rebuild it: `latexmk -lualatex vasp-grace-manual.tex` in `docs/manual/`.
+
 ```
 POSCAR + INCAR ──► vasp-grace ──► OUTCAR · CONTCAR · XDATCAR · ELASTIC_Cij_GPa.dat
                        │
@@ -37,13 +39,13 @@ POSCAR + INCAR ──► vasp-grace ──► OUTCAR · CONTCAR · XDATCAR · EL
  active-learning   diffusion               grace-phonon-berry  Zak phase, curvature
  finetune          lihopping               grace-chiral-phonons  angular momentum
  mc                kappa                   grace-light         structure under a laser pulse
- dislocation       qha                     grace-compute       logic with light pulses
-                                           grace-choreography  order that lies in the motion
-                                           grace-topology      persistent homology
+ calibrate         qha                     grace-compute       logic with light pulses
+ distinguish                               grace-choreography  order that lies in the motion
+ dislocation                               grace-topology      persistent homology
                                            grace-moire         twisted bilayers
 ```
 
-Outputs feed each other. For example, `vasp-grace` with `IBRION = 6, ISIF = 3` writes the elastic tensor that `grace-dislocation --method anisotropic` reads.
+Outputs feed each other. For example, `vasp-grace` with `IBRION = 6, ISIF = 3` writes the elastic tensor that `grace-dislocation --method anisotropic --elastic ELASTIC_Cij_GPa.dat` reads.
 
 ## Project layout and tests
 
@@ -81,7 +83,7 @@ vasp-grace-tensorpotential/
 │       ├── topology.py             grace-topology
 │       └── moire.py                grace-moire
 ├── examples/quickstart.py      interactive marimo notebook
-├── docs/                       website (GitHub Pages) and logo
+├── docs/                       website (GitHub Pages), guides, manual (LaTeX and PDF)
 └── tests/test_modules.py       test suite
 ```
 

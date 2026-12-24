@@ -24,9 +24,6 @@ Usage
     # With sojourn filter (ignore transient site visits < 3 frames)
     grace-lihopping --traj XDATCAR --ref POSCAR --species Li --timestep 2.0 --min_sojourn 3
 
-    # Grain-boundary vs bulk hop comparison
-    grace-lihopping --traj XDATCAR --ref POSCAR --species Li --timestep 2.0 --gb_axis z --gb_frac 0.5
-
     # Arrhenius analysis from multiple temperature trajectories
     grace-lihopping --arrhenius \\
         --temps 600 800 1000 \\

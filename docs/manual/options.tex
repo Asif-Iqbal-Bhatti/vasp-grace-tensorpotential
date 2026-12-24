@@ -1,0 +1,297 @@
+% Written by options.py from the parsers of the tools. Do not edit by hand.
+\begin{options}{vasp-grace}
+\texttt{--poscar} & \texttt{POSCAR} & Path to POSCAR file. \\
+\texttt{--incar} & \texttt{INCAR} & Path to INCAR file. \\
+\end{options}
+\begin{options}{grace-active-learning}
+\texttt{--poscar} & -- & Single POSCAR/CONTCAR file to evaluate. \\
+\texttt{--xdatcar} & -- & XDATCAR trajectory to screen. \\
+\texttt{--poscar\_\allowbreak dir} & -- & Directory of POSCAR files to screen. \\
+\texttt{--calm} \textit{MODEL} & -- & One UQ-capable GRACE model; uses its built-in CALM gamma. \\
+\texttt{--models} \textit{\dots{}} & -- & Paths to GRACE model files ($\ge$2 required for committee UQ). \\
+\texttt{--threshold} & -- & Flag structures above this uncertainty: max gamma for \texttt{--calm} (default: 1.0), max per-atom force std in eV/\AA{} for \texttt{--models} (default: 0.1). \\
+\texttt{--stride} & \texttt{1} & Read every Nth frame from XDATCAR (all frames). \\
+\texttt{--output\_\allowbreak dir} & \texttt{flagged} & Directory to write flagged POSCAR files. \\
+\texttt{--log} & \texttt{uncertainty\_\allowbreak log.dat} & Output log filename. \\
+\texttt{--per\_\allowbreak atom} & off & Also write per-atom uncertainty for the first (or only) structure. \\
+\end{options}
+\begin{options}{grace-calibrate}
+\texttt{--measured} & \emph{required} & Text file with measured crystals (format: see the top of calibrate.py or the guide). \\
+\texttt{--test} & -- & Measured crystals that are not used in the fit, same format. \\
+\texttt{--predict} \textit{\dots{}} & -- & Structures (POSCAR) whose lines are predicted with error bars. \\
+\texttt{--model} & \texttt{GRACE-3L-OMAT-large} & GRACE model. \\
+\texttt{--line\_\allowbreak error} & \texttt{1.0} & Error of the measured lines, \%, added to 3 cm$^{-1}$. \\
+\texttt{--output} & \texttt{calibration.json} & File for the correction. \\
+\end{options}
+\begin{options}{grace-check}
+\texttt{--poscar} & \texttt{POSCAR} & Structure. \\
+\texttt{--model} & \texttt{GRACE-2L-OAM} & GRACE model. \\
+\texttt{--timestep} & \texttt{2.0} & MD time step to test, in fs. \\
+\texttt{--temperature} & \texttt{300.0} & MD temperature to test. \\
+\texttt{--nve\_\allowbreak steps} & \texttt{500} & Length of the NVE test; 0 skips it. \\
+\texttt{--min\_\allowbreak atoms} & \texttt{32} & Repeat a smaller cell up to at least this many atoms. \\
+\texttt{--seed} & \texttt{0} & Seed of the random displacements and velocities. \\
+\end{options}
+\begin{options}{grace-chiral-phonons}
+\texttt{--poscar} & \texttt{POSCAR} & Relaxed primitive cell. \\
+\texttt{--model} & \texttt{GRACE-2L-OAM} & GRACE model. \\
+\texttt{--supercell} \textit{N N N} & \texttt{3 3 3} & Phonon supercell. Two-layer GRACE models couple atoms about 12 \AA{} apart, so along the path use as many cells as you can afford. \\
+\texttt{--delta} & \texttt{0.01} & Finite displacement in \AA{}. \\
+\texttt{--path} & -- & Path of special points, e.g. GA or GKM (default: ASE's path for the lattice). \\
+\texttt{--nkpts} & \texttt{101} & Points on the path. \\
+\texttt{--q} \textit{Q1 Q2 Q3} & -- & Print every mode at this reduced wavevector instead of a path (repeatable). \\
+\texttt{--axis} & \texttt{q} & q: helicity l$\cdot$q/|q| (default). x, y, z: that Cartesian component of l. \\
+\texttt{--degen\_\allowbreak tol} & -- & Degeneracy tolerance in THz (default: 0.001, or 0.05 with ASE). \\
+\end{options}
+\begin{options}{grace-choreography}
+\texttt{--poscar} & \texttt{POSCAR} & Crystal structure. \\
+\texttt{--model} & \texttt{GRACE-2L-OMAT-large-ft-E} & GRACE model. \\
+\texttt{--sites} & off & List the sites of all cubic space groups that host the dance, and stop. Needs no structure and no model. \\
+\texttt{--lifetime} & off & How many rounds each dance lasts (needs phonopy). \\
+\texttt{--temperature} \textit{K \dots{}} & \texttt{0 77 300} & Temperatures for \texttt{--lifetime}. \\
+\texttt{--supercell} \textit{N N N} & -- & Supercell of the primitive cell for \texttt{--lifetime} (default: about 10 \AA{}). \\
+\texttt{--mesh} & \texttt{12} & q points along each direction for \texttt{--lifetime}. \\
+\texttt{--strength} \textit{A} & -- & Also follow each dance for ten rounds with the largest atom this many \AA{} from its site. \\
+\texttt{--no\_\allowbreak relax} & off & Use the structure as given. \\
+\end{options}
+\begin{options}{grace-compute}
+\texttt{--poscar} & \texttt{POSCAR} & Crystal structure. \\
+\texttt{--model} & \texttt{GRACE-2L-OAM} & GRACE model. \\
+\texttt{--quality} & \texttt{50} & Quality factor of the vibrations, frequency / linewidth. \\
+\texttt{--energy} & \texttt{1.0} & Energy that each pulse leaves in the crystal, meV per atom. \\
+\texttt{--noise} & \texttt{0.1} & Noise of the displacements that are read, m\AA{}. \\
+\texttt{--pulse} & \texttt{0.5} & Length of one pulse, ps. \\
+\texttt{--max\_\allowbreak atoms} & \texttt{10} & Refuse larger primitive cells. Cost grows as atoms cubed. \\
+\texttt{--no\_\allowbreak relax} & off & Use the structure as given. \\
+\texttt{--verify} & off & Compare with dynamics on the potential itself (slower). \\
+\end{options}
+\begin{options}{grace-diffusion}
+\texttt{--traj} \textit{\dots{}} & \texttt{XDATCAR} & Trajectory files, one per temperature. \\
+\texttt{--temperature} \textit{T \dots{}} & \emph{required} & Temperature in K of each trajectory, in the same order. \\
+\texttt{--species} & \texttt{Li} & Mobile species. \\
+\texttt{--charge} & \texttt{1.0} & Charge of the mobile ion in e. \\
+\texttt{--timestep} & \emph{required} & Time between saved frames in fs. \\
+\texttt{--stride} & \texttt{1} & Read every Nth frame (time is scaled to match). \\
+\texttt{--equil} & \texttt{0.0} & Skip this many ps at the start. \\
+\texttt{--blocks} & \texttt{4} & Independent blocks for the error bars. \\
+\texttt{--fit\_\allowbreak window} \textit{LO HI} & \texttt{0.1 0.5} & Fit range as fractions of one block. \\
+\texttt{--extrapolate} \textit{T \dots{}} & \texttt{300} & Temperatures to extrapolate to. \\
+\end{options}
+\begin{options}{grace-dislocation}
+\texttt{--poscar} & \texttt{POSCAR} & Perfect crystal POSCAR/CONTCAR. \\
+\texttt{--output} & \texttt{POSCAR\_\allowbreak dislocation} & Output POSCAR filename. \\
+\texttt{--info} & \texttt{dislocation\_\allowbreak info.txt} & Summary file. \\
+\texttt{--type} & \texttt{screw} & Dislocation type. Choices: \texttt{edge}, \texttt{screw}, \texttt{mixed}. \\
+\texttt{--burgers} & \emph{required} & Burgers vector magnitude in \AA{}. \\
+\texttt{--dipole} & off & Build a dipole (two dislocations of opposite sign, default). \\
+\texttt{--single} & off & Build a single dislocation instead of a dipole. \\
+\texttt{--line} \textit{lx ly lz} & \texttt{0 0 1} & Dislocation line direction $\xi$ in Cartesian. \\
+\texttt{--normal} \textit{nx ny nz} & \texttt{0 1 0} & Slip plane normal n in Cartesian. \\
+\texttt{--uvw} \textit{u v w} & -- & Dislocation line direction as Miller indices [uvw]. \\
+\texttt{--hkl} \textit{h k l} & -- & Slip plane normal as Miller indices (hkl). \\
+\texttt{--method} & \texttt{isotropic} & Displacement field method. Choices: \texttt{isotropic}, \texttt{anisotropic}. \\
+\texttt{--poisson} & \texttt{0.3} & Poisson ratio for isotropic Volterra. \\
+\texttt{--elastic} & -- & Elastic constant file (ELASTIC\_Cij\_GPa.dat) for anisotropic Stroh. \\
+\texttt{--relax} & off & Relax the dislocation structure with GRACE after building. \\
+\texttt{--model} & \texttt{GRACE-2L-OAM} & GRACE model for relaxation. \\
+\texttt{--fmax} & \texttt{0.05} & Force convergence threshold for relaxation in eV/\AA{}. \\
+\texttt{--steps} & \texttt{500} & Max relaxation steps. \\
+\end{options}
+\begin{options}{grace-distinguish}
+\texttt{--poscars} \textit{\dots{}} & \emph{required} & Two or more candidate structures (POSCAR format). \\
+\texttt{--names} \textit{\dots{}} & -- & Names for the report (default: file names). \\
+\texttt{--model} & \texttt{GRACE-2L-OAM} & GRACE model. \\
+\texttt{--wavelength} & \texttt{1.5406} & X-ray wavelength in \AA{} (Cu K$\alpha$1). \\
+\texttt{--length\_\allowbreak error} & \texttt{1.0} & Expected error of lattice constants, \%. \\
+\texttt{--frequency\_\allowbreak error} & \texttt{8.0} & Expected error of vibration frequencies, \%. \\
+\texttt{--modulus\_\allowbreak error} & \texttt{10.0} & Expected error of the bulk modulus, \%. \\
+\texttt{--max\_\allowbreak atoms} & \texttt{60} & Refuse larger primitive cells. \\
+\texttt{--no\_\allowbreak relax} & off & Use the structures as given. \\
+\end{options}
+\begin{options}{grace-finetune}
+\texttt{--data} \textit{\dots{}} & -- & Folders with vasprun.xml files (searched recursively), or files. \\
+\texttt{--out} & \texttt{finetune} & Output folder. \\
+\texttt{--model} & \texttt{GRACE-2L-OAM} & Foundation model to start from. \\
+\texttt{--updates} & \texttt{5000} & Gradient updates. \\
+\texttt{--batch} & \texttt{4} & Structures per update. Lower it if the GPU runs out of memory. \\
+\texttt{--lr} & \texttt{0.0005} & Initial learning rate. \\
+\texttt{--frozen} & off & Train the readout only: safer with very little data. \\
+\texttt{--per\_\allowbreak run} & \texttt{50} & Most frames taken from one run, evenly spaced. \\
+\texttt{--fmax} & \texttt{30.0} & Drop frames with a larger force, eV/\AA{}. \\
+\texttt{--seed} & \texttt{1} & Seed of the split. \\
+\texttt{--allow\_\allowbreak mixed} & off & Accept runs with different ENCUT, functional or POTCAR. \\
+\texttt{--dry\_\allowbreak run} & off & Check the data and write the inputs, without training. \\
+\texttt{--evaluate} & off & Only compare the models of a finished training in \texttt{--out}. \\
+\end{options}
+\begin{options}{grace-kappa}
+\texttt{--poscar} & \texttt{POSCAR} & Input structure. \\
+\texttt{--model} & \texttt{GRACE-2L-OAM} & GRACE model. \\
+\texttt{--temperature} & \texttt{300} & Target T in K. \\
+\texttt{--steps} & \texttt{200000} & Total MD steps. \\
+\texttt{--equil\_\allowbreak frac} & \texttt{0.4} & Fraction of steps for equilibration. \\
+\texttt{--timestep} & \texttt{1.0} & MD timestep in fs. \\
+\texttt{--nslabs} & \texttt{20} & Number of slabs. \\
+\texttt{--swap\_\allowbreak interval} & \texttt{20} & Steps between swaps. \\
+\end{options}
+\begin{options}{grace-light}
+\texttt{--poscar} & \texttt{POSCAR} & Crystal structure. \\
+\texttt{--model} & \texttt{GRACE-2L-OAM} & GRACE model. \\
+\texttt{--energy} & \texttt{0.1} & Absorbed energy density in meV/\AA{}$^3$ (which is 16 J/cm$^3$). \\
+\texttt{--pol} \textit{X Y Z} & -- & Polarization of the light, Cartesian, in the standard primitive cell that the tool writes to light\_modes/POSCAR\_ground. \\
+\texttt{--charges} \textit{EL=Q \dots{}} & -- & Atomic charges for \texttt{--pol}, e.g. P=5 B=3 O=-2. \\
+\texttt{--no\_\allowbreak relax} & off & Use the structure as given. \\
+\end{options}
+\begin{options}{grace-lihopping}
+\texttt{--traj} & \texttt{XDATCAR} & Trajectory file. \\
+\texttt{--ref} & \texttt{POSCAR} & Reference POSCAR with ideal sites. \\
+\texttt{--species} & \texttt{Li} & Mobile species symbol. \\
+\texttt{--timestep} & \texttt{2.0} & MD timestep in fs. \\
+\texttt{--stride} & \texttt{1} & Read every Nth frame. \\
+\texttt{--min\_\allowbreak sojourn} & \texttt{2} & Min frames in new site to confirm a hop. \\
+\texttt{--format} & -- & ASE format string for trajectory (auto-detected if omitted). \\
+\texttt{--arrhenius} & off & Perform Arrhenius analysis across multiple temperatures. \\
+\texttt{--temps} \textit{\dots{}} & -- & Temperatures in K for Arrhenius (requires \texttt{--arrhenius}). \\
+\texttt{--trajs} \textit{\dots{}} & -- & Trajectory files for each temperature (requires \texttt{--arrhenius}). \\
+\end{options}
+\begin{options}{grace-mc}
+\texttt{--poscar} & \texttt{POSCAR} & Input structure (POSCAR/CONTCAR). \\
+\texttt{--model} & -- & Single GRACE model path or foundation model name. \\
+\texttt{--models} \textit{\dots{}} & -- & $\ge$2 GRACE models for committee UQ (enables live uncertainty flagging). \\
+\texttt{--calm} & off & With \texttt{--model}: flag snapshots using the model's built-in CALM gamma (UQ-capable models). \\
+\texttt{--temperature} & \texttt{500.0} & Temperature in K. \\
+\texttt{--steps} & \texttt{10000} & Number of MC steps. \\
+\texttt{--max\_\allowbreak disp} & \texttt{0.15} & Max atomic displacement in \AA{}. \\
+\texttt{--swap} \textit{ELEM\_A ELEM\_B} & -- & Enable swap moves between two element types, e.g. \texttt{--swap} Li S. \\
+\texttt{--swap\_\allowbreak prob} & \texttt{0.2} & Fraction of moves that are swaps when \texttt{--swap} is set. \\
+\texttt{--save\_\allowbreak interval} & \texttt{100} & Save trajectory frame every N steps. \\
+\texttt{--uq\_\allowbreak threshold} & -- & Flagging threshold: max gamma with \texttt{--calm} (default: 1.0), max force std in eV/\AA{} with \texttt{--models} (default: 0.1). \\
+\texttt{--flagged\_\allowbreak dir} & \texttt{flagged} & Directory for uncertain POSCARs. \\
+\texttt{--seed} & \texttt{42} & Random seed. \\
+\texttt{--log} & \texttt{MC\_\allowbreak energies.dat} & Energy log filename. \\
+\texttt{--xdatcar} & \texttt{XDATCAR\_\allowbreak MC} & Trajectory output filename. \\
+\end{options}
+\begin{options}{grace-moire}
+\texttt{--poscar} & \texttt{POSCAR} & Monolayer POSCAR (single layer). \\
+\texttt{--m} & \texttt{5} & CSL integer m. \\
+\texttt{--n} & \texttt{6} & CSL integer n. \\
+\texttt{--lattice} & \texttt{hex} & Lattice symmetry for CSL angle formula. Choices: \texttt{hex}, \texttt{square}. \\
+\texttt{--gap} & \texttt{3.35} & Interlayer distance in \AA{}. \\
+\texttt{--vacuum} & \texttt{20.0} & Vacuum thickness in \AA{}. \\
+\texttt{--relax} & off & Relax with GRACE after building. \\
+\texttt{--model} & \texttt{GRACE-2L-OAM} & GRACE model (used with \texttt{--relax}). \\
+\texttt{--fmax} & \texttt{0.05} & Force convergence in eV/\AA{}. \\
+\texttt{--scan} & off & Print table of commensurate angles and exit. \\
+\texttt{--m\_\allowbreak max} & \texttt{10} & Upper limit for m in \texttt{--scan} mode. \\
+\texttt{--theta\_\allowbreak min} & \texttt{0.5} & Min angle for \texttt{--scan}. \\
+\texttt{--theta\_\allowbreak max} & \texttt{30.0} & Max angle for \texttt{--scan}. \\
+\end{options}
+\begin{options}{grace-neb}
+\texttt{--initial} & -- & POSCAR of the initial state. \\
+\texttt{--final} & -- & POSCAR of the final state (same atom order and cell). \\
+\texttt{--folders} \textit{DIR} & -- & Read the path from VASP NEB folders DIR/00, DIR/01, \dots{}. \\
+\texttt{--images} & \texttt{5} & Images between the endpoints. \\
+\texttt{--interpolation} & \texttt{idpp} & First guess of the path between the endpoints. Choices: \texttt{idpp}, \texttt{linear}. \\
+\texttt{--model} & \texttt{GRACE-2L-OAM} & GRACE model. \\
+\texttt{--fmax} & \texttt{0.03} & Force criterion in eV/\AA{}. \\
+\texttt{--steps} & \texttt{500} & Most steps per stage. \\
+\texttt{--spring} & \texttt{2.0} & Spring constant in eV/\AA{}$^2$. \\
+\texttt{--no\_\allowbreak relax\_\allowbreak ends} & off & Use the endpoints as given. \\
+\texttt{--saddle} & off & Check for one imaginary mode at the saddle; attempt frequency and hop rate. \\
+\texttt{--radius} & \texttt{4.0} & \texttt{--saddle}: atoms within this distance of the moving ion vibrate, unless fixed in the POSCAR. \\
+\texttt{--temperature} & \texttt{300.0} & \texttt{--saddle}: T of the hop rate. \\
+\texttt{--calm} & off & Extrapolation grade $\gamma$ of each image (model with CALM). \\
+\texttt{--committee} \textit{MODEL \dots{}} & -- & Barrier of the same path with these models, as an uncertainty estimate. \\
+\end{options}
+\begin{options}{grace-phonon-berry}
+\texttt{--poscar} & \texttt{POSCAR} & Unit cell POSCAR. \\
+\texttt{--model} & \texttt{GRACE-2L-OAM} & GRACE model. \\
+\texttt{--path} & \texttt{GXG} & k-path string (closed BZ path for Zak). \\
+\texttt{--nkpts} & \texttt{200} & k-points along path. \\
+\texttt{--supercell} \textit{Nx Ny Nz} & \texttt{3 3 3} & Phonon supercell. \\
+\texttt{--delta} & \texttt{0.015} & Displacement amplitude in \AA{}. \\
+\texttt{--fc} & -- & Force constants: phonopy (space-group symmetrized, the default when phonopy is installed) or ase (finite displacements, cached in phonon/). \\
+\texttt{--curvature} & off & Compute Berry curvature $\Omega$(k) on a 2D kx-ky mesh. \\
+\texttt{--nkx} & \texttt{20} & k-points along kx for curvature mesh. \\
+\texttt{--nky} & \texttt{20} & k-points along ky for curvature mesh. \\
+\texttt{--dk} & \texttt{0.005} & Unused; kept for compatibility (curvature now uses lattice plaquettes). \\
+\end{options}
+\begin{options}{grace-qha}
+\texttt{--poscar} & \texttt{POSCAR} & Primitive cell. \\
+\texttt{--compare} \textit{POSCAR} & -- & Second phase: free-energy difference and transition temperature. \\
+\texttt{--model} & \texttt{GRACE-2L-OAM} & GRACE model. \\
+\texttt{--supercell} \textit{N N N} & \texttt{3 3 3} & Phonon supercell. \\
+\texttt{--supercell2} \textit{N N N} & -- & Phonon supercell of \texttt{--compare} (default: \texttt{--supercell}). \\
+\texttt{--mesh} & \texttt{40} & q-mesh density: length in \AA{}. \\
+\texttt{--tmax} & \texttt{1000} & Highest temperature in K. \\
+\texttt{--tstep} & \texttt{10} & Temperature step in K. \\
+\texttt{--pressure} & \texttt{0.0} & Pressure in GPa. \\
+\texttt{--volumes} & \texttt{9} & Number of volumes. \\
+\texttt{--strain\_\allowbreak min} & \texttt{-0.04} & Smallest volume change. \\
+\texttt{--strain\_\allowbreak max} & \texttt{0.08} & Largest volume change. \\
+\end{options}
+\begin{options}{grace-symmetry}
+\texttt{--poscar} & \texttt{POSCAR} & Input structure. \\
+\texttt{--model} & \texttt{GRACE-2L-OAM} & GRACE model name or path. \\
+\texttt{--spinless} & off & Apply the rule without spin-orbit coupling instead of the SOC one. \\
+\texttt{--symprec} & \texttt{0.001} & spglib tolerance for the 0 K structures. \\
+\texttt{--no\_\allowbreak relax} & off & Skip the GRACE relaxation. \\
+\texttt{--fmax} & \texttt{0.002} & Relaxation force criterion in eV/\AA{}. \\
+\texttt{--relax\_\allowbreak steps} & \texttt{300} & Max relaxation steps. \\
+\texttt{--supercell} & \texttt{2} & Phonon supercell n (n$\times$n$\times$n); sets the commensurate q-points. \\
+\texttt{--delta} & \texttt{0.01} & Finite displacement in \AA{}. \\
+\texttt{--imag\_\allowbreak tol} & \texttt{0.3} & Modes below -imag\_tol THz count as soft. \\
+\texttt{--amplitude} & \texttt{0.05} & Max displacement along a soft mode in \AA{}. \\
+\texttt{--md} \textit{T} & -- & Also run NVT MD at T kelvin and analyse the average structure. \\
+\texttt{--md\_\allowbreak steps} & \texttt{4000} & MD steps. \\
+\texttt{--timestep} & \texttt{2.0} & MD time step in fs. \\
+\texttt{--md\_\allowbreak min\_\allowbreak length} & \texttt{10.0} & Minimum MD supercell height in \AA{}. \\
+\texttt{--md\_\allowbreak symprec} & \texttt{0.05} & spglib tolerance for the MD average structure. \\
+\texttt{--handoff} & off & Write VASP + SOC inputs and an IrRep script to dft\_handoff/. \\
+\texttt{--keep\_\allowbreak phonon\_\allowbreak cache} & off & Keep the finite-displacement force files. \\
+\texttt{--seed} & \texttt{42} & Random seed for MD. \\
+\end{options}
+\begin{options}{grace-topology}
+\texttt{--poscar} & -- & Single POSCAR/CONTCAR to analyse. \\
+\texttt{--xdatcar} & -- & XDATCAR trajectory (analyses each frame). \\
+\texttt{--compare} & -- & Second POSCAR to compare (e.g. GB vs perfect crystal). \\
+\texttt{--species} & -- & Restrict analysis to this element (e.g. Li). Default: all atoms. \\
+\texttt{--rmax} & \texttt{8.0} & Maximum distance threshold in \AA{}. \\
+\texttt{--rmin} & \texttt{0.5} & Minimum distance threshold in \AA{}. \\
+\texttt{--npoints} & \texttt{150} & Number of threshold values. \\
+\texttt{--stride} & \texttt{1} & Use every Nth frame from XDATCAR. \\
+\texttt{--pbc} & off & Use minimum-image distances (PBC). Slower but correct for periodic cells. \\
+\end{options}
+\begin{options}{grace-topo-phonons}
+\texttt{--poscar} & \texttt{POSCAR} & Unit cell POSCAR. \\
+\texttt{--model} & \texttt{GRACE-2L-OAM} & GRACE model. \\
+\texttt{--path} & \texttt{GXMGZ} & k-path string (ASE notation, default: GXMGZ). \\
+\texttt{--nkpts} & \texttt{200} & Number of k-points. \\
+\texttt{--supercell} \textit{Nx Ny Nz} & \texttt{3 3 3} & Phonon supercell. \\
+\texttt{--delta} & \texttt{0.015} & Displacement amplitude in \AA{}. \\
+\texttt{--fc} & -- & Force constants: phonopy (space-group symmetrized, the default when phonopy is installed) or ase (finite displacements, cached in phonon/). \\
+\texttt{--tol} & \texttt{0.1} & Crossing detection threshold in THz. \\
+\texttt{--berry} & off & Compute Berry phase at each detected crossing (slower). \\
+\texttt{--loop\_\allowbreak pts} & \texttt{30} & k-points on Berry phase loop. \\
+\texttt{--loop\_\allowbreak r} & \texttt{0.02} & Berry loop radius in reduced coords. \\
+\texttt{--chern} & off & Chern number on a small sphere around each crossing on the path. \\
+\texttt{--node} \textit{qx qy qz} & -- & Also analyse every degeneracy at this reduced q (repeatable), e.g. \texttt{--node} 0 0 0. \\
+\texttt{--search} \textit{N} & -- & Search the whole zone on an N$\times$N$\times$N mesh for nodes and compute their charges. \\
+\texttt{--bands} \textit{LO HI} & -- & Restrict \texttt{--search} to gaps LO..HI (default: all optical gaps). \\
+\texttt{--max\_\allowbreak seeds} & \texttt{300} & Gap minima refined per gap in \texttt{--search} (CoSi gap 3|4 at 16$^3$ needs more than 60). \\
+\texttt{--sphere\_\allowbreak r} & \texttt{0.01} & Sphere radius in 1/\AA{} without 2$\pi$. \\
+\texttt{--sphere\_\allowbreak n} & \texttt{16} & Polar divisions of the sphere mesh. \\
+\texttt{--degen\_\allowbreak tol} & -- & Bands within this many THz at a node form one multiplet (default: 0.001 with phonopy, whose degeneracies are exact; 0.05 with \texttt{--fc} ase). \\
+\texttt{--temperature} \textit{T \dots{}} & -- & Follow the nodes from 0 K through these temperatures (K), using effective force constants fitted from GRACE MD. \\
+\texttt{--md\_\allowbreak snapshots} & \texttt{150} & MD snapshots per T. \\
+\texttt{--md\_\allowbreak every} & \texttt{100} & MD steps between snapshots (i.e. 200 fs). \\
+\texttt{--md\_\allowbreak equil} & \texttt{2000} & NVT equilibration steps. \\
+\texttt{--npt\_\allowbreak steps} & \texttt{3000} & NPT steps for the average cell at T. \\
+\texttt{--no\_\allowbreak npt} & off & Keep the 0 K cell (anharmonic shift at fixed volume only). \\
+\texttt{--md\_\allowbreak timestep} & \texttt{2.0} & MD time step in fs. \\
+\texttt{--no\_\allowbreak search\_\allowbreak tmax} & off & With \texttt{--search}, skip the extra zone search for new nodes at the last point of the path (at every model with \texttt{--committee}). \\
+\texttt{--seed} & \texttt{0} & Random seed for the MD. \\
+\texttt{--pressure} \textit{P \dots{}} & -- & Follow the nodes through these hydrostatic pressures (GPa), in the order given; the structure is relaxed at each, space group kept. \\
+\texttt{--strain} \textit{E \dots{}} & -- & Follow the nodes through these uniaxial strains along \texttt{--strain\_axis} (e.g. 0.005 0.01 0.02), in the order given; the other two axes and the positions relax. Symmetry-pinned multiplets can split: they are then reported as lost, and \texttt{--search} finds the nodes they split into. \\
+\texttt{--strain\_\allowbreak axis} & \texttt{z} & Cartesian axis of \texttt{--strain}. Choices: \texttt{x}, \texttt{y}, \texttt{z}. \\
+\texttt{--committee} \textit{MODEL \dots{}} & -- & Recompute every node with each of these GRACE models (structure relaxed with each) and report how many find it with the same charge, and the spread of its frequency and position. \\
+\end{options}

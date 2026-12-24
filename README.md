@@ -116,6 +116,7 @@ Not sure about your material? Run `grace-check`, then compare a few structures w
 ## More help
 
 - [All guides](docs/guide/README.md): one page per topic, with examples, methods and error bars
+- [User and code manual](docs/manual/vasp-grace-manual.pdf) (PDF): every command, its workflow as a diagram, all options
 - [Which GRACE model should I use?](docs/guide/models.md#choosing-a-grace-model) If unsure, keep the default
 - Try it interactively: `pip install -e ".[examples]"`, then `marimo edit examples/quickstart.py`
 - Something wrong or missing? [Open an issue](https://github.com/Asif-Iqbal-Bhatti/vasp-grace-tensorpotential/issues)

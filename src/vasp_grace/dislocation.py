@@ -29,7 +29,7 @@ Usage
 
     # Anisotropic using elastic constants from the elastic module
     grace-dislocation --poscar POSCAR --type edge --burgers 2.8 \\
-                          --elastic ELASTIC_Cij_GPa.dat
+                          --method anisotropic --elastic ELASTIC_Cij_GPa.dat
 
     # Specify slip plane normal and slip direction as Cartesian unit vectors
     grace-dislocation --poscar POSCAR --type screw --burgers 2.8 \\

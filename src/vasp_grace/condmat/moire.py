@@ -34,7 +34,7 @@ top layer to its local stacking configuration relative to the bottom layer:
 
 Usage
 -----
-    # Twist graphene at the magic angle (~1.05°): (m,n) = (31,32)
+    # Twisted bilayer, 6.0°; the magic angle of graphene (~1.05°) is (m,n) = (31,32)
     grace-moire --poscar POSCAR_monolayer --m 5 --n 6
 
     # Specify interlayer distance and relax with GRACE
