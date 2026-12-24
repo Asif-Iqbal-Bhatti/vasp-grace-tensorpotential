@@ -34,7 +34,7 @@ Which INCAR tags work, and how to check a model before a long run.
 | `PHON_DOS` | `0` | `> 0` writes the phonon DOS; mesh from `QPOINTS`/`KPOINTS` if present |
 | `PHON_NEDOS`, `PHON_SIGMA` | `1000`, `0.001` | DOS grid points and smearing |
 
-Phonons displace the `POSCAR` you give, so provide a supercell for a supercell phonon calculation. Elastic constants are fitted with [jochym/Elastic](https://github.com/jochym/Elastic) and written to `ELASTIC_Cij_GPa.dat`, `ELASTIC_Bij_GPa.dat` and `ELASTIC_fit_info.txt`.
+For phonons, give the unit cell: `vasp-grace` repeats the `POSCAR` 3×3×3 itself. Start in a new folder, because finished displacements in `phonon/` are read again. Elastic constants are fitted with [jochym/Elastic](https://github.com/jochym/Elastic) and written to `ELASTIC_Cij_GPa.dat`, `ELASTIC_Bij_GPa.dat` and `ELASTIC_fit_info.txt`.
 
 </details>
 

@@ -13,9 +13,8 @@ as a drop-in replacement for VASP. It supports:
 
 Design choice for phonons in this version:
 - No new custom INCAR tags are introduced.
-- The supplied POSCAR is treated as the actual working cell to displace.
-  Therefore, if the user wants a supercell phonon calculation, they should
-  provide a supercell POSCAR (consistent with finite-displacement workflows).
+- The supplied POSCAR is the unit cell. It is repeated 3x3x3 for the
+  displacements, so do not supply a supercell.
 - IBRION=5 and IBRION=6 are treated identically in the ASE backend.
 - NFREE=2 is the supported mode; other values warn and fall back conceptually
   to the ASE central-difference workflow.
@@ -51,7 +50,7 @@ from ase.md.nose_hoover_chain import MTKNPT
 from ase.phonons import Phonons
 
 from elastic import get_elementary_deformations, get_elastic_tensor
-from elastic import get_cij_order
+from elastic.elastic import get_cij_order      # not exported by the package itself
 
 # GRACE / TensorPotential
 try:
@@ -164,8 +163,8 @@ def make_band_plot(bs, filename="phonon_band.png"):
     """Plot and save phonon band structure if matplotlib is available."""
     fig = plt.figure(figsize=(7, 5))
     ax = fig.add_subplot(111)
-    emax = 0.4
-    bs.plot(ax=ax, emin=0.0, emax=emax)
+    energies = np.array(bs.energies)      # imaginary modes are negative
+    bs.plot(ax=ax, emin=min(0.0, 1.05 * energies.min()), emax=1.05 * energies.max())
     ax.set_title("Phonon band structure")
     fig.tight_layout()
     fig.savefig(filename, dpi=400)
@@ -537,9 +536,8 @@ def run_ase_phonons(atoms, incar):
         IBRION = 5 or 6
 
     Interpretation:
-        The provided POSCAR is the actual cell to be displaced.
-        Therefore supercell=(1,1,1) is used inside ASE. If a larger phonon
-        supercell is desired, the user should supply that supercell as POSCAR.
+        The provided POSCAR is the unit cell. Its atoms are displaced inside a
+        3x3x3 supercell that ASE builds.
     """
     N = 3
 
@@ -549,7 +547,7 @@ def run_ase_phonons(atoms, incar):
 
     nfree = incar.get("NFREE", 2)
     if nfree != 2:
-        print(f"Warning: ASE Phonons is a central-difference finite-displacement workflow.")
+        print("Warning: ASE Phonons is a central-difference finite-displacement workflow.")
         print(f"         Requested NFREE={nfree}; continuing with the ASE standard ±delta approach.")
 
     if incar["LEPSILON"] or incar["LCALCEPS"]:
@@ -575,7 +573,7 @@ def run_ase_phonons(atoms, incar):
     print("\n--- ASE phonon mode (triggered by IBRION=5/6) ---")
     print(f"Using displacement delta = {delta:.6f} Å")
     print(f"Using ASE Phonons with supercell = {(N, N, N)}")
-    print("Interpretation: the supplied POSCAR is the working phonon cell.\n")
+    print("The supplied POSCAR is the unit cell; it is repeated to this supercell.\n")
 
     ph = Phonons(
         atoms,
@@ -609,15 +607,7 @@ def run_ase_phonons(atoms, incar):
     energy = atoms.get_potential_energy()
 
     # Gamma frequencies
-    gamma_path = atoms.cell.bandpath(npoints=100)
-    gamma_bs = ph.get_band_structure(gamma_path)
-    gamma_energies = np.array(gamma_bs.energies)
-    if gamma_energies.ndim == 3:
-        gamma_energies = gamma_energies[0, 0, :]
-    elif gamma_energies.ndim == 2:
-        gamma_energies = gamma_energies[0, :]
-    else:
-        gamma_energies = gamma_energies.ravel()
+    gamma_energies = np.ravel(ph.band_structure(np.zeros((1, 3)), verbose=False))
 
     with open("OSZICAR", "w") as f:
         f.write(f"   1 F= {energy:15.8E} E0= {energy:15.8E}  d E ={0.0:15.8E}\n")
@@ -642,7 +632,7 @@ def run_ase_phonons(atoms, incar):
         print("\nLPHON_DISPERSION = .TRUE. -> computing phonon band structure...")
         try:
             # Use ASE's automatic high-symmetry path for the provided cell
-            path = atoms.cell.bandpath('XGN', npoints=200)
+            path = atoms.cell.bandpath(npoints=200)
             bs = ph.get_band_structure(path)
             make_band_plot(bs, filename="phonon_band.png")
             print("Wrote:")

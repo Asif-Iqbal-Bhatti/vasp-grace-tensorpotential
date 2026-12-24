@@ -328,8 +328,8 @@ for script in all_scripts:
 
 section("7. CLI validation  (--help for all GRACE modules)")
 
-for script in ["active_learning.py", "montecarlo.py", "thermal_conductivity.py",
-               "neb.py", "diffusion.py", "check.py", "qha.py", "finetune.py", "distinguish.py", "calibrate.py", "condmat/chiral_phonons.py", "condmat/light.py", "condmat/choreography.py", "condmat/compute.py",
+for script in ["main.py", "active_learning.py", "montecarlo.py", "thermal_conductivity.py",
+               "neb.py", "diffusion.py", "check.py", "qha.py", "finetune.py", "distinguish.py", "calibrate.py", "condmat/chiral_phonons.py", "condmat/light.py", "condmat/choreography.py", "condmat/compute.py", "condmat/symmetry_stability.py",
                "condmat/topological_phonons.py", "condmat/phonon_berry.py"]:
     path = os.path.join(SCRIPT_DIR, script)
     rc, out = run([PYTHON, path, "--help"])
@@ -1682,6 +1682,49 @@ if HAS_TP:
     record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-600:])
 else:
     record(name, "skip", "tensorpotential not installed")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 19. The main program
+# ──────────────────────────────────────────────────────────────────────────────
+
+section("19. vasp-grace  (every branch of the main program, with EMT forces)")
+
+main_check = textwrap.dedent(r"""
+    import os, sys, numpy as np, vasp_grace.main as M
+    from ase.build import bulk
+    from ase.calculators.emt import EMT
+    from ase.io import read, write
+    M.load_calculator = lambda *a, **k: EMT()                 # simple forces in place of GRACE
+    def run(name, atoms, **incar):
+        os.makedirs(name); os.chdir(name); write("POSCAR", atoms, format="vasp"); sys.argv = ["vasp-grace"]
+        open("INCAR", "w").write("".join(f"{k} = {v}\n" for k, v in incar.items())); M.main()
+        files = set(os.listdir(".")); out = open("OUTCAR").read(); os.chdir(".."); return files, out
+    cu = bulk("Cu", a=3.6); cell = bulk("Cu", a=3.7, cubic=True); shaken = cell.copy(); shaken.rattle(.05, seed=1)
+    base = {"POTCAR", "OUTCAR", "OSZICAR", "CONTCAR"}
+    f, out = run("static", cell); assert base <= f and "XDATCAR" not in f and out.count(" STEP ") == 1
+    f, out = run("relax", shaken, IBRION=2, NSW=200, ISIF=3, EDIFFG=-.01); assert base | {"XDATCAR", "grace_opt.log", "grace_opt.traj"} <= f
+    end = read("relax/CONTCAR"); assert abs(end.get_volume() ** (1 / 3) - 3.59) < .02
+    f, out = run("fixed", shaken, IBRION=1, NSW=50, ISIF=2); assert np.allclose(read("fixed/CONTCAR").cell, shaken.cell, atol=1e-6)
+    f, out = run("nvt", cell, IBRION=0, NSW=5, ISIF=2, MDALGO=3, POTIM=1); assert "XDATCAR" in f and out.count(" STEP ") >= 6
+    assert np.allclose(read("nvt/CONTCAR").cell, cell.cell, atol=1e-6)
+    f, out = run("npt", cell, IBRION=0, NSW=5, POTIM=1); assert not np.allclose(read("npt/CONTCAR").cell, cell.cell, atol=1e-6)      # ISIF = 3 is the default
+    sheared = cu.copy(); sheared.set_cell(cu.cell[:] @ (np.eye(3) + [[0, .04, .02], [0, .03, .05], [0, 0, -.02]]), scale_atoms=True)
+    assert sheared.cell.get_bravais_lattice().name == "TRI"
+    for name, atoms, isif in (("fcc", cu, 3), ("cubic", cell, 2), ("triclinic", sheared, 2)):
+        f, out = run(name, atoms, IBRION=6, NSW=1, ISIF=isif, LPHON_DISPERSION=".TRUE.")
+        # three acoustic modes at rest at Gamma, and a band plot
+        assert base | {"phonon_gamma.dat", "phonon_band.png", "force_constants.npy"} <= f, (name, f)
+        assert np.sort(np.abs(np.loadtxt(name + "/phonon_gamma.dat")[:, 2]))[2] < 1e-3, name
+        assert ("ELASTIC_Cij_GPa.dat" in f) == (isif == 3)
+    c = {l.split("=")[0].strip(): float(l.split("=")[1].split()[0]) for l in open("fcc/ELASTIC_Cij_GPa.dat") if "GPa\n" in l and "=" in l and "==" not in l}
+    assert c["C_11"] > c["C_12"] > c["C_44"] > 50, c
+    print("OK")
+""")
+name = "vasp-grace -- single point, relaxation, MD, phonons with three modes at rest at Gamma, band plot, elastic constants"
+with tempfile.TemporaryDirectory() as td:
+    rc, out = run([PYTHON, "-W", "ignore", "-c", main_check], cwd=td, timeout=300)
+record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-600:])
 
 
 # ──────────────────────────────────────────────────────────────────────────────
