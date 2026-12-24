@@ -3,7 +3,7 @@
 symmetry_stability.py
 
 Does a crystal's band-insulator verdict survive relaxation, soft phonons and
-temperature? Combines the filling rule implemented in symlint with GRACE dynamics.
+temperature? Combines the filling rule with GRACE dynamics.
 
 Physics background
 ------------------
@@ -12,7 +12,7 @@ nonmagnetic crystal with space group G and ν electrons per primitive cell can b
 a band insulator only if ν belongs to an allowed set S_G. Otherwise it is forced
 to be gapless: a metal, or a semimetal with symmetry-enforced band touchings.
 
-symlint applies the rule to a fixed structure. The verdict is only as reliable
+The rule applies to a fixed structure. The verdict is only as reliable
 as the space group, and the space group can change:
 
     relaxation     the input may not sit at the symmetric minimum
@@ -48,8 +48,8 @@ Outputs
     POSCAR_primitive      relaxed, standardized primitive cell
     dft_handoff/          VASP + SOC inputs and IrRep script (with --handoff)
 
-The verdict needs symlint (pip install -e ".[condmat]"). Chirality, phonons and
-MD run without it.
+The verdict needs the symlint package, which is no longer available for download;
+without it the verdict is n/a. Chirality, phonons and MD run without it.
 """
 
 import os
@@ -471,8 +471,7 @@ def assess(report):
         lines.append(f"No imaginary modes at the {report['phonons']['n_qpoints']} checked q-points.")
     v = report.get("verdict_relaxed")
     if v is None:
-        lines.append("Band-insulator verdict unavailable: install symlint "
-                     "(pip install -e \".[condmat]\").")
+        lines.append("Band-insulator verdict unavailable (filling-rule package not installed).")
     elif v["verdict"] == "allowed":
         lines.append(f"ν = {v['nu']} is allowed in {v['sg_symbol']}: symmetry permits a band "
                      "insulator, so there is no filling-enforced protection to test.")
@@ -536,7 +535,7 @@ def write_reports(report, soft_rows):
                     f"{r['verdict_distorted']!s:>18}  {gm:>7}  {'*' if r['representative'] else ''}\n")
 
     def ver(v):
-        return "n/a (symlint not installed)" if v is None else \
+        return "n/a (filling-rule package not installed)" if v is None else \
             f"{v['verdict']}  (SG #{v['sg_number']} {v['sg_symbol']}, ν = {v['nu']}, rule {v['allowed_rule']})"
 
     with open("symmetry_report.txt", "w") as f:
@@ -592,7 +591,7 @@ def write_reports(report, soft_rows):
 def main():
     parser = argparse.ArgumentParser(
         description=(
-            "Test whether a crystal's band-insulator verdict (filling rule, via symlint) "
+            "Test whether a crystal's band-insulator verdict (filling rule) "
             "survives GRACE relaxation, soft phonons and temperature. Also reports chirality."
         )
     )
@@ -637,7 +636,7 @@ def main():
     atoms = read(args.poscar)
     print(f"Loaded {atoms.get_chemical_formula()} ({len(atoms)} atoms) from {args.poscar}")
     if importlib.util.find_spec("symlint") is None:
-        print("Note: symlint not installed; verdicts will be reported as n/a.")
+        print("Note: filling-rule package not installed; band-insulator verdicts will be reported as n/a.")
 
     calc = load_calculator(args.model)
     try:

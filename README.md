@@ -30,7 +30,7 @@ vasp-grace reads `POSCAR` and `INCAR`, computes energies, forces and stresses wi
 | Build an edge, screw or mixed dislocation | `grace-dislocation` | [Dislocations](#dislocations) |
 | Find ion hops and an activation energy from MD | `grace-lihopping` | `--help` |
 | Compute lattice thermal conductivity | `grace-kappa` | `--help` |
-| Know whether a crystal can be a band insulator, and whether that survives soft phonons and temperature | `grace-symmetry` | [Symmetry and chirality](#band-insulator-verdict-and-chirality) |
+| Check whether a crystal's space group survives relaxation, soft phonons and temperature, and whether it is chiral | `grace-symmetry` | [Symmetry and chirality](#band-insulator-verdict-and-chirality) |
 | Find phonon Weyl points and their topological charges | `grace-topo-phonons` | [Phonon Weyl points](#phonon-weyl-points) |
 | Compute phonon Zak phases and Berry curvature | `grace-phonon-berry` | [Phonon Weyl points](#phonon-weyl-points) |
 | Follow phonon nodes and their charges with temperature | `grace-topo-phonons --temperature` | [Phonon nodes versus temperature](#phonon-nodes-versus-temperature) |
@@ -54,7 +54,7 @@ Optional extras, installed the same way (`pip install -e ".[condmat]"`):
 
 | Extra | Adds | Needed for |
 |---|---|---|
-| `condmat` | [symlint](https://github.com/Asif-Iqbal-Bhatti/symlint), [phonopy](https://phonopy.github.io/phonopy/) | band-insulator verdicts in `grace-symmetry` (Python ≥ 3.10); symmetrized force constants in the phonon topology tools |
+| `condmat` | [phonopy](https://phonopy.github.io/phonopy/) | symmetrized force constants in the phonon topology tools |
 | `tda` | gudhi | full β₁/β₂ persistent homology in `grace-topology` |
 | `examples` | marimo | the interactive notebook |
 | `dev` | pytest, black, pylint | development |
@@ -84,7 +84,7 @@ You get `OUTCAR`, `OSZICAR` and `CONTCAR` as from VASP, so existing scripts keep
 **2. Analyse the result with a tool:**
 
 ```bash
-grace-symmetry     --poscar CONTCAR                 # band-insulator verdict, soft modes, chirality
+grace-symmetry     --poscar CONTCAR                 # space group, soft modes, chirality
 grace-topo-phonons --poscar CONTCAR --node 0 0 0    # charges of the phonon nodes at Γ
 ```
 
@@ -239,7 +239,7 @@ grace-symmetry --poscar POSCAR                    # relax, phonons, verdict, chi
 grace-symmetry --poscar POSCAR --md 300 --handoff # add 300 K MD and VASP + SOC inputs
 ```
 
-A nonmagnetic crystal can be a band insulator only if its electron count per primitive cell fits its space group (Watanabe, Po, Zaletel and Vishwanath, PRL 117, 096404 (2016)); [symlint](https://github.com/Asif-Iqbal-Bhatti/symlint) applies that rule. The verdict is only as good as the space group, and `grace-symmetry` tests the space group with GRACE: after relaxation, along every soft phonon mode, and in the time-averaged structure at temperature. It also reports structural chirality and writes VASP + SOC inputs with an IrRep script for the DFT check.
+A nonmagnetic crystal can be a band insulator only if its electron count per primitive cell fits its space group (Watanabe, Po, Zaletel and Vishwanath, PRL 117, 096404 (2016)). The code that applies this rule was a separate package that is no longer available, so on a new install `grace-symmetry` reports the verdict as n/a; the space-group, soft-mode, MD and chirality analysis does not need it. The verdict is only as good as the space group, and `grace-symmetry` tests the space group with GRACE: after relaxation, along every soft phonon mode, and in the time-averaged structure at temperature. It also reports structural chirality and writes VASP + SOC inputs with an IrRep script for the DFT check.
 
 <details>
 <summary>Method and checks</summary>
