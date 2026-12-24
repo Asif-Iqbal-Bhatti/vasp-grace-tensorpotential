@@ -329,7 +329,7 @@ for script in all_scripts:
 section("7. CLI validation  (--help for all GRACE modules)")
 
 for script in ["active_learning.py", "montecarlo.py", "thermal_conductivity.py",
-               "neb.py", "diffusion.py", "check.py", "qha.py", "finetune.py", "distinguish.py", "condmat/chiral_phonons.py", "condmat/light.py", "condmat/compute.py",
+               "neb.py", "diffusion.py", "check.py", "qha.py", "finetune.py", "distinguish.py", "calibrate.py", "condmat/chiral_phonons.py", "condmat/light.py", "condmat/compute.py",
                "condmat/topological_phonons.py", "condmat/phonon_berry.py"]:
     path = os.path.join(SCRIPT_DIR, script)
     rc, out = run([PYTHON, path, "--help"])
@@ -1498,6 +1498,84 @@ distinguish_grace = textwrap.dedent("""
 name = "GRACE: rutile and anatase are told apart, left and right quartz are not"
 if HAS_TP:
     rc, out = run_with_src(["-W", "ignore", "-c", distinguish_grace, GRACE_MODEL], timeout=900)
+    record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-600:])
+else:
+    record(name, "skip", "tensorpotential not installed")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 17. Correction from measurements
+# ──────────────────────────────────────────────────────────────────────────────
+
+section("17. grace-calibrate")
+
+calibrate_check = textwrap.dedent("""
+    import json, os, tempfile, numpy as np
+    from ase.build import bulk
+    from ase.calculators.morse import MorsePotential
+    from vasp_grace import calibrate as c
+    from vasp_grace.condmat.light import primitive, relax
+    # A known truth: Morse potential times 1.15 plus a pair term. The tool sees only the plain Morse
+    # potential and the "measured" structure and lines of rock salt; it must then predict cesium chloride.
+    base = MorsePotential(epsilon=1.0, r0=2.8, rho0=4.0, rcut1=5.5, rcut2=6.5)
+    true = np.zeros(len(c.CENTERS)); true[np.argmin(abs(c.CENTERS - 2.8))] = -0.05
+    truth = c.CorrectedCalculator(base, 0.15, {"Cl-Na": true})
+    # 1. forces and stress of the corrected potential are the derivatives of its energy
+    a = bulk("NaCl", "rocksalt", a=5.6, cubic=True); a.rattle(0.1, seed=1); a.calc = truth; F, S = a.get_forces(), a.get_stress(); h = 1e-4
+    def e(x): x.calc = truth; return x.get_potential_energy()
+    for i, k in ((0, 0), (5, 2)):
+        v = []
+        for s in (h, -h): x = a.copy(); x.positions[i, k] += s; v.append(e(x))
+        assert abs(-(v[0] - v[1]) / 2 / h - F[i, k]) < 1e-5
+    for n, (i, j) in enumerate(((0, 0), (1, 1), (2, 2), (1, 2), (0, 2), (0, 1))):
+        v = []
+        for s in (h, -h): m = np.eye(3); m[i, j] += s / 2; m[j, i] += s / 2; x = a.copy(); x.set_cell(x.cell @ m, scale_atoms=True); v.append(e(x))
+        assert abs((v[0] - v[1]) / 2 / h / a.get_volume() - S[n]) < 1e-5, n
+    # 2. the linear theory of one crystal agrees with a direct calculation on the corrected potential
+    pairs = ["Cl-Cl", "Cl-Na", "Na-Na"]; theta = np.zeros(1 + 3 * len(c.CENTERS)); theta[0] = 0.15; theta[1 + len(c.CENTERS):1 + 2 * len(c.CENTERS)] = true
+    def grown(name, **k): return relax(primitive(bulk("NaCl", name, **k)), truth, fmax=1e-4)[0]
+    salt, cs = grown("rocksalt", a=5.6), grown("cesiumchloride", a=3.4); zero = 0 * theta
+    lines = lambda at, calc, th: [x[0] for x in c.Crystal(at, calc, pairs).vibrations(th)["infrared"]]
+    for at in (salt, cs): assert np.allclose(lines(at, base, theta), lines(at, truth, zero), atol=0.5), (lines(at, base, theta), lines(at, truth, zero))
+    # 3. calibration on two crystals recovers their lines and structure; assignment skips lines that were not seen
+    seen = [c.Crystal(at, base, pairs, n, infrared=lines(at, truth, zero)) for n, at in (("salt", salt), ("cs", cs))]
+    r = c.fit(seen, pairs); assert r["converged"]
+    new = c.CorrectedCalculator(base, r["theta"][0], {q: r["theta"][1 + k * len(c.CENTERS):1 + (k + 1) * len(c.CENTERS)] for k, q in enumerate(pairs)})
+    for x in seen:
+        k, m, before, after, left = c.before_after(x, r["theta"], r)[0]; assert abs(after / m - 1) < 0.02 < abs(before / m - 1), (m, before, after)
+        y = relax(x.atoms.copy(), new, fmax=1e-4)[0]; assert abs(y.get_volume() / x.atoms.get_volume() - 1) < 0.005
+    assert c.assign([10, 20, 30, 40], [21, 39]) == [1, 3] and c.assign([5, 6], []) == []
+    # 4. the file, and a calibration that belongs to another model
+    os.chdir(tempfile.mkdtemp()); json.dump(dict(model="A", scale=0.15, pairs={"Cl-Na": true.tolist()}, centers=c.CENTERS.tolist(), width=c.WIDTH, cutoff=c.CUTOFF), open("x.json", "w"))
+    a.calc = c.load_calibration("x.json", base, "A"); assert np.allclose(a.get_forces(), F)
+    try: c.load_calibration("x.json", base, "B"); raise SystemExit("accepted a wrong model")
+    except ValueError: pass
+    print("OK")
+""")
+name = "grace-calibrate -- forces and stress, linear theory against direct phonons, recovery of a known correction"
+rc, out = run_with_src(["-W", "ignore", "-c", calibrate_check], timeout=300)
+record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-500:])
+
+calibrate_grace = textwrap.dedent("""
+    # one measured crystal (ZnS: size and one Raman line) corrects GRACE, and another tool uses the result
+    import json, os, re, subprocess, sys, tempfile
+    from ase.build import bulk
+    os.chdir(tempfile.mkdtemp()); model = sys.argv[1]
+    bulk("ZnS", "zincblende", a=5.409).write("zincblende.vasp", format="vasp"); bulk("ZnS", "wurtzite", a=3.82, c=6.26).write("wurtzite.vasp", format="vasp")
+    open("data.txt", "w").write("zincblende.vasp   # Raman, transverse\\n   raman 271\\n")
+    def run(tool, *a):
+        r = subprocess.run([sys.executable, "-W", "ignore", "-m", "vasp_grace." + tool, *a], capture_output=True, text=True); assert r.returncode == 0, r.stdout[-600:] + r.stderr[-900:]
+        return r.stdout
+    out = run("calibrate", "--measured", "data.txt", "--model", model); print(out)
+    m, before, after = map(float, re.search(r"Raman\\s+(\\d+)\\s+(\\d+)\\s+(\\d+)", out).groups()); assert abs(after - m) < 6
+    assert set(json.load(open("calibration.json"))["pairs"]) == {"S-S", "S-Zn", "Zn-Zn"}
+    rho = lambda m: float(re.search(r"([\\d.]+) g/cm", run("distinguish", "--poscars", "zincblende.vasp", "wurtzite.vasp", "--model", m)).group(1))
+    a, b = rho(model), rho(model + "+calibration.json"); print(a, b); assert abs(b / 4.09 - 1) < 0.01 < abs(a / 4.09 - 1)
+    print("OK")
+""")
+name = "GRACE: one measured crystal corrects the density of ZnS, and grace-distinguish uses the corrected model"
+if HAS_TP:
+    rc, out = run_with_src(["-W", "ignore", "-c", calibrate_grace, GRACE_MODEL], timeout=900)
     record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-600:])
 else:
     record(name, "skip", "tensorpotential not installed")

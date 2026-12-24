@@ -20,3 +20,5 @@ Papers behind each tool.
 - Yaremkevich, D. D. et al. On-chip phonon-magnon reservoir for neuromorphic computing. *Nat. Commun.* **14**, 8296 (2023). https://doi.org/10.1038/s41467-023-43891-y (`grace-compute`)
 - Dambre, J. et al. Information processing capacity of dynamical systems. *Sci. Rep.* **2**, 514 (2012). https://doi.org/10.1038/srep00514 (`grace-compute`)
 - Zhu et al. (2026), arXiv:2606.31356 (BPO₄ couplings used to check `grace-light`)
+- Deng, B. et al. Systematic softening in universal machine learning interatomic potentials. *npj Comput. Mater.* **11**, 9 (2025). https://doi.org/10.1038/s41524-024-01500-6 (`grace-calibrate`)
+- Measured lines used to check `grace-calibrate`: rutile, Porto, S. P. S., Fleury, P. A. & Damen, T. C. *Phys. Rev.* **154**, 522 (1967) and Gervais, F. & Piriou, B. *Phys. Rev. B* **10**, 1642 (1974); anatase, Ohsaka, T., Izumi, F. & Fujiki, Y. *J. Raman Spectrosc.* **7**, 321 (1978); calcite, Rutt, H. N. & Nicola, J. H. *J. Phys. C* **7**, 4522 (1974); ZnS, Brafman, O. & Mitra, S. S. *Phys. Rev.* **171**, 931 (1968)

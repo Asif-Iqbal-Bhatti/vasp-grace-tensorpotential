@@ -5,7 +5,9 @@ Shared GRACE calculator loading used by every vasp-grace module.
 
 A model identifier is either a path to a fitted GRACE model on disk
 (loaded with TPCalculator) or the name of a GRACE foundation model
-such as GRACE-2L-OAM (loaded with grace_fm).
+such as GRACE-2L-OAM (loaded with grace_fm). Either can be followed by
++FILE with a correction from grace-calibrate, for example
+GRACE-3L-OMAT-large+calibration.json.
 """
 
 import ctypes
@@ -59,6 +61,12 @@ def load_calculator(model_identifier=DEFAULT_MODEL, verbose=True, uq=False):
     uq=True switches on GRACE's built-in CALM uncertainty: after each calculation
     calc.results["gamma"] holds the per-atom extrapolation grade (see enable_calm).
     """
+    if not os.path.exists(model_identifier) and model_identifier.endswith(".json") and "+" in model_identifier:
+        from .calibrate import load_calibration
+        name, path = model_identifier.split("+", 1)
+        if not os.path.exists(path):
+            raise FileNotFoundError(f"calibration file {path} not found")
+        return load_calibration(path, load_calculator(name, verbose, uq), name)
     if os.path.exists(model_identifier):
         from tensorpotential.calculator import TPCalculator
         if verbose:

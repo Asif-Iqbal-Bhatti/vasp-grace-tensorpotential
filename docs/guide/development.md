@@ -58,6 +58,7 @@ vasp-grace-tensorpotential/
 │   ├── active_learning.py      grace-active-learning
 │   ├── finetune.py             grace-finetune
 │   ├── distinguish.py          grace-distinguish
+│   ├── calibrate.py            grace-calibrate
 │   ├── montecarlo.py           grace-mc
 │   ├── dislocation.py          grace-dislocation
 │   ├── neb.py                  grace-neb

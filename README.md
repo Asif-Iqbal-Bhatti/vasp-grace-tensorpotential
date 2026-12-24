@@ -14,7 +14,7 @@
 
 **Run your VASP inputs without waiting for DFT.** vasp-grace reads your `POSCAR` and `INCAR`, replaces the DFT step with a [GRACE](https://doi.org/10.1103/PhysRevX.14.021036) machine-learning potential, and writes `OUTCAR` and `CONTCAR` as VASP does. No VASP licence is needed.
 
-It also comes with 19 tools for barriers, diffusion, thermal properties, phonons and more.
+It also comes with 20 tools for barriers, diffusion, thermal properties, phonons and more.
 
 ## 1. Install
 
@@ -80,6 +80,7 @@ Each tool is one command that starts from a structure file. Add `--help` to see 
 |---|---|---|
 | Build a dislocation | `grace-dislocation` | [Dislocations](docs/guide/dislocations.md) |
 | Build a twisted bilayer | `grace-moire` | `--help` |
+| Correct the model with a few measured numbers, no DFT | `grace-calibrate` | [Calibrate](docs/guide/calibrate.md) |
 | Find the measurement that tells candidate structures apart | `grace-distinguish` | [Distinguish](docs/guide/distinguish.md) |
 | Compare disordered structures by their shape | `grace-topology` | `--help` |
 
