@@ -280,6 +280,28 @@ def effective_phonons(prim, calc, temperature, supercell=(3, 3, 3), timestep=2.0
 # Eigen-solver
 # ──────────────────────────────────────────────────────────────────────────────
 
+def ase_dynamical_matrix(ph, q_red):
+    """
+    D(q) = Σ_R Φ(0, R) exp(+2πi q·R) / √(m m') from an ASE Phonons object.
+
+    Built here from the force constants because ASE changed its own D(q): the sign
+    of the phase, whether atomic positions enter it, and the attribute names all
+    differ between releases. This is the standard sign, which phonopy also uses, in
+    the lattice-periodic gauge of PhonopyPhonons, so both backends give the same
+    sign of Berry curvature and Chern numbers.
+    """
+    if hasattr(ph, "C_avNav"):         # new ASE: (atom, xyz, cell, atom, xyz)
+        fc = np.moveaxis(ph.C_avNav, 2, 0)
+        R = ph.get_lattice_vectors()
+    else:                              # old ASE: (cell, 3N, 3N)
+        fc = ph.C_N
+        R = ph.compute_lattice_vectors().T
+    m = np.repeat(ph.atoms.get_masses()[ph.indices], 3)
+    phase = np.exp(2j * np.pi * (R @ np.asarray(q_red, dtype=float)))
+    D = np.tensordot(phase, fc.reshape(len(R), len(m), len(m)), axes=1)
+    return D / np.sqrt(np.outer(m, m))
+
+
 def eigensystem(ph, q_red):
     """
     Frequencies (THz, ascending; negative = imaginary) and orthonormal
@@ -289,10 +311,7 @@ def eigensystem(ph, q_red):
     if hasattr(ph, "dynamical_matrix"):
         D = ph.dynamical_matrix(q_red)
     else:
-        # ASE's D(q) corresponds to Bloch waves exp(-iq·R); conjugate it to the
-        # standard exp(+iq·R) convention phonopy uses, so both backends give the
-        # same sign of Berry curvature and Chern numbers.
-        D = ph.compute_dynamical_matrix(np.asarray(q_red, dtype=float), ph.D_N).conj()
+        D = ase_dynamical_matrix(ph, q_red)
     D = 0.5 * (D + D.conj().T)
     w2, vecs = np.linalg.eigh(D)
     nu = np.sign(w2) * np.sqrt(np.abs(w2)) * _SQRT_TO_EV * THZ_PER_EV

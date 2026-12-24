@@ -30,7 +30,7 @@ vasp-grace reads `POSCAR` and `INCAR`, computes energies, forces and stresses wi
 | Build an edge, screw or mixed dislocation | `grace-dislocation` | [Dislocations](#dislocations) |
 | Find ion hops and an activation energy from MD | `grace-lihopping` | `--help` |
 | Compute lattice thermal conductivity | `grace-kappa` | `--help` |
-| Check whether a crystal's space group survives relaxation, soft phonons and temperature, and whether it is chiral | `grace-symmetry` | [Symmetry and chirality](#band-insulator-verdict-and-chirality) |
+| Know whether a crystal can be a band insulator, and whether that survives soft phonons and temperature | `grace-symmetry` | [Symmetry and chirality](#band-insulator-verdict-and-chirality) |
 | Find phonon Weyl points and their topological charges | `grace-topo-phonons` | [Phonon Weyl points](#phonon-weyl-points) |
 | Compute phonon Zak phases and Berry curvature | `grace-phonon-berry` | [Phonon Weyl points](#phonon-weyl-points) |
 | Follow phonon nodes and their charges with temperature | `grace-topo-phonons --temperature` | [Phonon nodes versus temperature](#phonon-nodes-versus-temperature) |
@@ -84,7 +84,7 @@ You get `OUTCAR`, `OSZICAR` and `CONTCAR` as from VASP, so existing scripts keep
 **2. Analyse the result with a tool:**
 
 ```bash
-grace-symmetry     --poscar CONTCAR                 # space group, soft modes, chirality
+grace-symmetry     --poscar CONTCAR                 # band-insulator verdict, soft modes, chirality
 grace-topo-phonons --poscar CONTCAR --node 0 0 0    # charges of the phonon nodes at Γ
 ```
 
@@ -239,7 +239,7 @@ grace-symmetry --poscar POSCAR                    # relax, phonons, verdict, chi
 grace-symmetry --poscar POSCAR --md 300 --handoff # add 300 K MD and VASP + SOC inputs
 ```
 
-A nonmagnetic crystal can be a band insulator only if its electron count per primitive cell fits its space group (Watanabe, Po, Zaletel and Vishwanath, PRL 117, 096404 (2016)). The code that applies this rule was a separate package that is no longer available, so on a new install `grace-symmetry` reports the verdict as n/a; the space-group, soft-mode, MD and chirality analysis does not need it. The verdict is only as good as the space group, and `grace-symmetry` tests the space group with GRACE: after relaxation, along every soft phonon mode, and in the time-averaged structure at temperature. It also reports structural chirality and writes VASP + SOC inputs with an IrRep script for the DFT check.
+A nonmagnetic crystal can be a band insulator only if its electron count per primitive cell fits its space group (Watanabe, Po, Zaletel and Vishwanath, PRL 117, 096404 (2016)); `filling.py` applies that rule for all 230 space groups, with or without spin-orbit coupling (`--spinless`). The verdict is only as good as the space group, and `grace-symmetry` tests the space group with GRACE: after relaxation, along every soft phonon mode, and in the time-averaged structure at temperature. It also reports structural chirality and writes VASP + SOC inputs with an IrRep script for the DFT check.
 
 <details>
 <summary>Method and checks</summary>
@@ -256,7 +256,7 @@ A nonmagnetic crystal can be a band insulator only if its electron count per pri
 | Si, Fd-3m | ν = 28 allowed; still Fd-3m on average at 300 K |
 | Te, P3₁21 | ν = 156 allowed; chiral, enantiomer P3₂21 |
 | SrIrO₃, Pnma | ν = 556 symmetry-enforced gapless; no soft modes at the checked q-points |
-| SrTiO₃, cubic | ferroelectric Γ mode (−3.6 THz → Cm) and octahedral-rotation R mode (−2.1 THz → R-3c, cell doubles) |
+| SrTiO₃, cubic | ferroelectric Γ mode (−3.6 THz → R3m or Cm, depending on which direction of the threefold mode the solver returns) and octahedral-rotation R mode (−2.1 THz → R-3c, cell doubles) |
 | Na, simple cubic (ν = 11) | soft X and M modes double the cell to P2₁/m and P4/nmm, where ν = 22 is still forbidden |
 
 Limits: for degenerate soft modes the highest-symmetry subgroup can be missed (cubic SrTiO₃'s R mode gives R-3c rather than I4/mcm), and only q-points commensurate with the chosen supercell are checked.

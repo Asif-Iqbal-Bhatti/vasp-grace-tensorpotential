@@ -155,7 +155,6 @@ for pkg, import_str in [
     ("matplotlib",       "import matplotlib"),
     ("tensorpotential",  "import tensorpotential"),
     ("gudhi",            "import gudhi"),
-    ("symlint",          "import symlint"),
 ]:
     rc, _ = run([PYTHON, "-c", import_str])
     record(pkg, "pass" if rc == 0 else "skip",
@@ -163,7 +162,6 @@ for pkg, import_str in [
 
 HAS_TP    = any(r[0] == "tensorpotential" and r[1] == "pass" for r in results)
 HAS_GUDHI = any(r[0] == "gudhi"           and r[1] == "pass" for r in results)
-HAS_SYMLINT = any(r[0] == "symlint"       and r[1] == "pass" for r in results)
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -427,7 +425,7 @@ atoms = read({repr(poscar)}, format='vasp')
 calc  = tp.load_calculator({repr(GRACE_MODEL)})
 ph    = Phonons(atoms, calc, supercell=(2,2,2), delta=0.015, name='phonon')
 ph.run()
-ph.read(method='Frederiksen', symmetrize=3, acoustic=True, cutoff=None, born=False)
+ph.read(method='Frederiksen', symmetrize=3, acoustic=True, cutoff=None)
 print('phonon force constants built')
 """
         rc, out = run([PYTHON, "-c", setup_code], cwd=tmp, timeout=600)
@@ -470,6 +468,86 @@ def run_with_src(args, cwd=None, timeout=300):
     """Run `python <args>`; run() already puts src/ on the path."""
     return run([PYTHON] + args, cwd=cwd, timeout=timeout)
 
+
+filling_check = textwrap.dedent("""
+    # Rederive the allowed fillings without spin-orbit coupling from the symmetry
+    # operations alone: two electrons per site on any combination of Wyckoff
+    # positions. Special positions lie on a 1/24 grid.
+    import numpy as np, spglib
+    from vasp_grace.condmat.filling import allowed_filling, rule_text
+    x = np.indices((24, 24, 24)).reshape(3, -1).T
+    halls = {}
+    for h in range(1, 531):
+        halls.setdefault(spglib.get_spacegroup_type(h).number, h)
+    assert len(halls) == 230
+    for sg, h in halls.items():
+        ops = spglib.get_symmetry_from_database(h)
+        W, w = ops["rotations"], np.rint(ops["translations"] * 24).astype(int)
+        centring = sum(np.array_equal(a, np.eye(3)) for a in W)
+        stabilizer = sum(((x @ a.T + b - x) % 24 == 0).all(axis=1).astype(int) for a, b in zip(W, w))
+        mult = {len(W) // centring} | {len(W) // int(s) // centring for s in np.unique(stabilizer)}
+        reach = {0}
+        for nu in range(1, 97):
+            if any(nu - 2 * m in reach for m in mult):
+                reach.add(nu)
+        got = {nu for nu in range(1, 97) if allowed_filling(sg, nu, "spinless")}
+        assert got == reach - {0}, (sg, sorted(got ^ (reach - {0})))
+    # with spin-orbit coupling only these fillings are added (Table I of the paper)
+    extra = {(sg, nu) for sg in range(1, 231) for nu in range(1, 97)
+             if allowed_filling(sg, nu, "soc") != allowed_filling(sg, nu, "spinless")}
+    assert extra == {(199, 4), (214, 4), (220, 8), (220, 20), (230, 8)}, extra
+    print("OK")
+""")
+rc, out = run_with_src(["-c", filling_check], timeout=120)
+record("filling rule -- all 230 space groups match the Wyckoff positions",
+       "pass" if rc == 0 and "OK" in out else "fail", out[-400:] if rc else "")
+
+verdict_check = textwrap.dedent("""
+    from ase.build import bulk
+    from ase.spacegroup import crystal
+    from vasp_grace.condmat.filling import check_filling
+    te = crystal("Te", [(0.2636, 0, 1/3)], spacegroup=152, cellpar=[4.457, 4.457, 5.929, 90, 90, 120])
+    irida = crystal(["Sr", "Ir", "O", "O"], [(0.02, 0.25, 0.99), (0, 0, 0.5), (0.49, 0.25, 0.07), (0.29, 0.04, 0.71)],
+                    spacegroup=62, cellpar=[5.60, 7.89, 5.56, 90, 90, 90])
+    si = bulk("Si", "diamond", a=5.43)
+    for atoms, sg, nu, verdict in [(si, 227, 28, "allowed"), (si.repeat(2), 227, 28, "allowed"),
+                                   (bulk("Si", "diamond", a=5.43, cubic=True), 227, 28, "allowed"),
+                                   (te, 152, 156, "allowed"), (irida, 62, 556, "symmetry_enforced"),
+                                   (bulk("Na", "sc", a=3.4), 221, 11, "odd_filling"),
+                                   (bulk("Mg"), 194, 24, "allowed")]:
+        r = check_filling(atoms)
+        assert (r["sg_number"], r["nu"], r["verdict"]) == (sg, nu, verdict), r
+    print("OK")
+""")
+rc, out = run_with_src(["-c", verdict_check], timeout=60)
+record("filling rule -- Si (primitive, cubic, supercell), Te, SrIrO3, Na, Mg",
+       "pass" if rc == 0 and "OK" in out else "fail", out[-400:] if rc else "")
+
+backend_check = textwrap.dedent("""
+    # ASE and phonopy force constants must give the same D(q), including its phase
+    import os, tempfile, numpy as np
+    os.chdir(tempfile.mkdtemp())
+    from ase import Atoms
+    from ase.calculators.emt import EMT
+    from ase.phonons import Phonons
+    from vasp_grace.condmat.phonon_tools import ase_dynamical_matrix, phonopy_phonons
+    a = Atoms("CuAuAg", cell=[2.8, 2.9, 7.2], pbc=True,
+              scaled_positions=[(0, 0, 0), (0.5, 0.45, 0.31), (0.05, 0.1, 0.64)])
+    ph = Phonons(a, EMT(), supercell=(3, 3, 3), delta=0.01)
+    ph.run(); ph.read(acoustic=True)
+    ref = phonopy_phonons(a, EMT(), save=None)
+    for q in [(1/3, 0, 0), (0, 1/3, 1/3), (1/3, -1/3, 1/3)]:
+        A, B = ase_dynamical_matrix(ph, q), ref.dynamical_matrix(q)
+        err, flipped = (np.linalg.norm(A - M) / np.linalg.norm(B) for M in (B, B.conj()))
+        assert err < 0.01 < flipped, (q, err, flipped)
+    print("OK")
+""")
+if run([PYTHON, "-c", "import phonopy"])[0] == 0:
+    rc, out = run_with_src(["-c", backend_check], timeout=120)
+    record("dynamical matrix -- ASE and phonopy backends agree, including the phase",
+           "pass" if rc == 0 and "OK" in out else "fail", out[-400:] if rc else "")
+else:
+    record("dynamical matrix -- ASE and phonopy backends agree", "skip", "phonopy not installed")
 
 chirality_check = textwrap.dedent("""
     from ase.spacegroup import crystal
@@ -530,10 +608,8 @@ else:
             import json
             rep = json.load(open(os.path.join(tmp, "symmetry_report.json")))
             ok = rep["chirality_relaxed"]["sg_number"] == 227
-            if HAS_SYMLINT:
-                ok = ok and rep["verdict_relaxed"]["verdict"] == "allowed"
-        record("grace-symmetry -- Si end-to-end"
-               + ("" if HAS_SYMLINT else " (symlint not installed: no verdict)"),
+            ok = ok and rep["verdict_relaxed"]["verdict"] == "allowed"
+        record("grace-symmetry -- Si end-to-end",
                "pass" if ok else "fail", out[-400:] if not ok else "")
 
 

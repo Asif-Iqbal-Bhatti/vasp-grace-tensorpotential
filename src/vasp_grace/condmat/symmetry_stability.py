@@ -3,7 +3,7 @@
 symmetry_stability.py
 
 Does a crystal's band-insulator verdict survive relaxation, soft phonons and
-temperature? Combines the filling rule with GRACE dynamics.
+temperature? Combines the filling rule (filling.py) with GRACE dynamics.
 
 Physics background
 ------------------
@@ -47,9 +47,6 @@ Outputs
     soft_modes.dat        q, frequency, degeneracy, distorted space group, verdict
     POSCAR_primitive      relaxed, standardized primitive cell
     dft_handoff/          VASP + SOC inputs and IrRep script (with --handoff)
-
-The verdict needs the symlint package, which is no longer available for download;
-without it the verdict is n/a. Chirality, phonons and MD run without it.
 """
 
 import os
@@ -58,7 +55,6 @@ import json
 import shutil
 import argparse
 import tempfile
-import importlib.util
 
 import numpy as np
 
@@ -75,12 +71,15 @@ from ase.io import read, write
 try:
     from ..calculator import load_calculator, enable_calm, DEFAULT_MODEL
     from .chirality import chirality_report
+    from .filling import check_filling
+    from .phonon_tools import eigensystem
 except ImportError:  # run as a plain script; needs vasp_grace installed
     from vasp_grace.calculator import load_calculator, enable_calm, DEFAULT_MODEL
     from vasp_grace.condmat.chirality import chirality_report
+    from vasp_grace.condmat.filling import check_filling
+    from vasp_grace.condmat.phonon_tools import eigensystem
 
 
-THZ_PER_EV = units._e / units._hplanck / 1e12
 PROTECTED = ("odd_filling", "symmetry_enforced")
 
 
@@ -107,18 +106,6 @@ def standard_primitive(atoms, symprec=1e-3):
         return atoms.copy()
     lattice, scaled, numbers = std
     return Atoms(numbers=numbers, cell=lattice, scaled_positions=scaled, pbc=True)
-
-
-def filling_verdict(atoms, symprec=1e-3, mode="soc"):
-    """symlint verdict for `atoms`, or None when symlint is not installed."""
-    try:
-        from symlint.check import check_structure
-    except ImportError:
-        return None
-    r = check_structure(atoms, symprec=symprec, mode=mode)
-    keep = ("sg_number", "sg_symbol", "nu", "allowed_rule", "verdict",
-            "can_be_insulator", "symprec_sensitive", "verdict_sensitive", "explanation")
-    return {k: r.get(k) for k in keep}
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -181,8 +168,9 @@ def phonons_at(prim, calc, n, delta, workdir):
     ph.run()
     ph.read(acoustic=True)
     qs = commensurate_qpoints(n)
-    omega_kl, u_kl = ph.band_structure(qs, modes=True, verbose=False)
-    return qs, omega_kl * THZ_PER_EV, u_kl
+    freqs, vecs = zip(*(eigensystem(ph, q) for q in qs))
+    modes = np.transpose(vecs, (0, 2, 1)).reshape(len(qs), 3 * len(prim), len(prim), 3)
+    return qs, np.array(freqs), modes / np.sqrt(prim.get_masses())[:, None]
 
 
 def degenerate_groups(freqs, tol=0.05, skip=()):
@@ -204,11 +192,11 @@ def degenerate_groups(freqs, tol=0.05, skip=()):
 
 def modulated_supercell(prim, q, pattern, n, amplitude):
     """
-    n×n×n supercell displaced along u(R, κ) = Re[e_κ(q) exp(-2πi q·R)].
+    n×n×n supercell displaced along u(R, κ) = Re[e_κ(q) exp(+2πi q·R)].
 
-    `pattern` is ASE's mode (natoms, 3), already scaled by 1/√m. The sign of the
-    phase matches ASE's dynamical-matrix convention (checked by F = -m ω² u on a
-    3×3×3 supercell). The global phase is fixed so the largest component is real.
+    `pattern` is a mode (natoms, 3) from phonons_at(), already scaled by 1/√m. The
+    phase matches the convention of phonon_tools.eigensystem() (checked by
+    F = -m ω² u on a 3×3×3 supercell). The global phase is fixed so the largest component is real.
     Max displacement = amplitude (Å).
     """
     e = np.asarray(pattern, dtype=complex)
@@ -217,7 +205,7 @@ def modulated_supercell(prim, q, pattern, n, amplitude):
 
     # same image order as Atoms.repeat
     R = np.array([(a, b, c) for a in range(n) for b in range(n) for c in range(n)])
-    phase = np.exp(-2j * np.pi * (R @ q))
+    phase = np.exp(2j * np.pi * (R @ q))
     u = np.real(phase[:, None, None] * e[None, :, :]).reshape(-1, 3)
     umax = np.linalg.norm(u, axis=1).max()
     if umax < 1e-10:
@@ -259,7 +247,7 @@ def analyse_soft_modes(prim, qs, freqs, modes, n, imag_tol, amplitude, symprec, 
                 if sc is None:
                     continue
                 sg, sym, order = space_group(sc, symprec)
-                ver = filling_verdict(sc, symprec=symprec, mode=mode)
+                ver = check_filling(sc, symprec=symprec, mode=mode)
                 row = {
                     "q": q.tolist(),
                     "frequency_THz": nu,
@@ -362,7 +350,7 @@ def md_average_structure(prim, calc, temperature, steps, timestep, equil_frac,
     }
     if not diffusing and not too_noisy:
         sg, sym, _ = space_group(avg, symprec_used)
-        ver = filling_verdict(avg, symprec=symprec_used, mode=mode)
+        ver = check_filling(avg, symprec=symprec_used, mode=mode)
         out.update(avg_sg_number=sg, avg_sg_symbol=sym,
                    verdict_avg=ver["verdict"] if ver else None)
         write("POSCAR_md_average", avg, format="vasp", direct=True)
@@ -471,7 +459,7 @@ def assess(report):
         lines.append(f"No imaginary modes at the {report['phonons']['n_qpoints']} checked q-points.")
     v = report.get("verdict_relaxed")
     if v is None:
-        lines.append("Band-insulator verdict unavailable (filling-rule package not installed).")
+        lines.append("Band-insulator verdict unavailable: spglib found no space group.")
     elif v["verdict"] == "allowed":
         lines.append(f"ν = {v['nu']} is allowed in {v['sg_symbol']}: symmetry permits a band "
                      "insulator, so there is no filling-enforced protection to test.")
@@ -535,7 +523,7 @@ def write_reports(report, soft_rows):
                     f"{r['verdict_distorted']!s:>18}  {gm:>7}  {'*' if r['representative'] else ''}\n")
 
     def ver(v):
-        return "n/a (filling-rule package not installed)" if v is None else \
+        return "n/a (no space group found)" if v is None else \
             f"{v['verdict']}  (SG #{v['sg_number']} {v['sg_symbol']}, ν = {v['nu']}, rule {v['allowed_rule']})"
 
     with open("symmetry_report.txt", "w") as f:
@@ -599,7 +587,7 @@ def main():
     parser.add_argument("--model", default=DEFAULT_MODEL,
                         help=f"GRACE model name or path (default: {DEFAULT_MODEL}).")
     parser.add_argument("--spinless", action="store_true",
-                        help="Apply the spinless rule instead of the SOC (spinful) one.")
+                        help="Apply the rule without spin-orbit coupling instead of the SOC one.")
     parser.add_argument("--symprec", type=float, default=1e-3,
                         help="spglib tolerance for the 0 K structures (default: 1e-3).")
     parser.add_argument("--no_relax", action="store_true", help="Skip the GRACE relaxation.")
@@ -635,8 +623,6 @@ def main():
 
     atoms = read(args.poscar)
     print(f"Loaded {atoms.get_chemical_formula()} ({len(atoms)} atoms) from {args.poscar}")
-    if importlib.util.find_spec("symlint") is None:
-        print("Note: filling-rule package not installed; band-insulator verdicts will be reported as n/a.")
 
     calc = load_calculator(args.model)
     try:
@@ -651,7 +637,7 @@ def main():
         "formula": atoms.get_chemical_formula(),
         "model": args.model,
         "rule_mode": mode,
-        "verdict_input": filling_verdict(atoms, args.symprec, mode),
+        "verdict_input": check_filling(atoms, args.symprec, mode),
         "chirality_input": chirality_report(atoms, args.symprec),
         "relax": None,
     }
@@ -666,7 +652,7 @@ def main():
         report["relax"] = {"converged": converged, "steps": steps, "fmax": args.fmax}
     prim = standard_primitive(relaxed, args.symprec)
     write("POSCAR_primitive", prim, format="vasp", direct=True)
-    report["verdict_relaxed"] = filling_verdict(prim, args.symprec, mode)
+    report["verdict_relaxed"] = check_filling(prim, args.symprec, mode)
     report["chirality_relaxed"] = chirality_report(prim, args.symprec)
     report["gamma_relaxed"] = calm_gamma(prim, calc)[0] if calm_ok else None
     sg, sym, _ = space_group(prim, args.symprec)

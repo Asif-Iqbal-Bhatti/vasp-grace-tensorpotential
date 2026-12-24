@@ -587,7 +587,7 @@ def run_ase_phonons(atoms, incar):
 
     # Run displaced calculations and build force constants
     ph.run()
-    ph.read(method="Frederiksen", symmetrize=3, acoustic=True, cutoff=None, born=False)
+    ph.read(method="Frederiksen", symmetrize=3, acoustic=True, cutoff=None)
 
     # Check equilibrium forces in the phonon reference structure
     try:

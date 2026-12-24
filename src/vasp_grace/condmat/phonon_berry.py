@@ -88,13 +88,11 @@ def build_phonon_object(atoms, calc, supercell=(3, 3, 3), delta=0.015):
     cache_exists = os.path.exists(f"phonon.{0}.{0}.json")
     if cache_exists:
         print("Loading cached phonon force constants (phonon.*.json)...")
-        ph.read(method="Frederiksen", symmetrize=3, acoustic=True,
-                cutoff=None, born=False)
+        ph.read(method="Frederiksen", symmetrize=3, acoustic=True, cutoff=None)
     else:
         print("No cached data. Running finite-displacement calculations...")
         ph.run()
-        ph.read(method="Frederiksen", symmetrize=3, acoustic=True,
-                cutoff=None, born=False)
+        ph.read(method="Frederiksen", symmetrize=3, acoustic=True, cutoff=None)
     return ph
 
 
