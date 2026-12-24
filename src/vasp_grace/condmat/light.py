@@ -246,13 +246,13 @@ def directions(d, n=180):
 
 
 def refine(f, c):
-    """Maximum of f near the direction c. The best direction is often a symmetry axis; a
+    """Unit vector that maximises f near the direction c. The best direction is often a symmetry axis; a
     direction from the grid is slightly off, and would show too low a symmetry."""
     if len(c) == 1 or f(c) == 0:
         return c
     top = f(c)
     simplex = np.vstack([c, c + 0.02 * np.eye(len(c))])
-    best = minimize(lambda x: -f(x) / top, c, method="Nelder-Mead",
+    best = minimize(lambda x: -f(x / np.linalg.norm(x)) / top, c, method="Nelder-Mead",
                     options=dict(initial_simplex=simplex, xatol=1e-7, fatol=1e-15, maxiter=600)).x
     return best / np.linalg.norm(best)
 

@@ -40,6 +40,7 @@ vasp-grace reads `POSCAR` and `INCAR`, computes energies, forces and stresses wi
 | Compute phonon Zak phases and Berry curvature | `grace-phonon-berry` | [Phonon Weyl points](#phonon-weyl-points) |
 | Find circular (chiral) phonons and their handedness | `grace-chiral-phonons` | [Chiral phonons](#chiral-phonons) |
 | Predict what a laser pulse does to a crystal: new structure, new symmetry, light-induced chirality | `grace-light` | [Light-driven structures](#light-driven-structures) |
+| Find out what a crystal can compute with light pulses, and which vibration holds the answer | `grace-compute` | [Crystals as computers](#crystals-as-computers) |
 | Follow phonon nodes and their charges with temperature | `grace-topo-phonons --temperature` | [Phonon nodes versus temperature](#phonon-nodes-versus-temperature) |
 | Follow phonon nodes under pressure or strain, or check them across GRACE models | `grace-topo-phonons --pressure`, `--strain`, `--committee` | [Pressure, strain, models](#phonon-nodes-under-pressure-strain-and-across-models) |
 | Fingerprint a structure without using symmetry (grain boundaries, amorphous regions) | `grace-topology` | `--help` |
@@ -120,7 +121,8 @@ POSCAR + INCAR ──► vasp-grace ──► OUTCAR · CONTCAR · XDATCAR · EL
  active-learning   diffusion               grace-phonon-berry  Zak phase, curvature
  finetune          lihopping               grace-chiral-phonons  angular momentum
  mc                kappa                   grace-light         structure under a laser pulse
- dislocation       qha                     grace-topology      persistent homology
+ dislocation       qha                     grace-compute       logic with light pulses
+                                           grace-topology      persistent homology
                                            grace-moire         twisted bilayers
 ```
 
@@ -447,6 +449,53 @@ For BPO₄, `GRACE-2L-OAM` finds that all four doubly degenerate infrared modes 
 
 </details>
 
+### Crystals as computers
+
+```bash
+grace-compute --poscar POSCAR                 # what can this crystal compute, and where is the answer?
+grace-compute --poscar POSCAR --verify        # also check against dynamics on the potential itself
+```
+
+Send bits into a crystal as terahertz pulses, with the sign of the field as 0 or 1. The atoms remember earlier pulses for as long as they ring, and the anharmonic coupling between vibrations multiplies them. The answer of a logic operation can then be read from how the atoms move, with fixed weights. This is reservoir computing, with the lattice as the computer. `grace-compute` tells you what a given crystal can compute this way, which vibration to read, and what its symmetry forbids. We found no published tool that does this for a crystal lattice.
+
+**Symmetry sets selection rules for logic.** If a symmetry of the crystal reverses the driven vibration, every other vibration is even or odd under it. Even ones can hold XOR but no memory of single bits or majority votes; odd ones the reverse. The space group alone decides which vibration can hold which answer, before any calculation. MgO has no even vibration, so this scheme cannot make it compute XOR, however strong the light.
+
+In BPO₄, light at 26.3 THz gives the XOR of two successive pulses with 96 % accuracy, read from the single vibration at 26.0 THz, at 2 Tbit/s. Every vibration that solves XOR is one that symmetry allows (+):
+
+<img src="docs/assets/compute_bpo4.png" alt="Accuracy of XOR in BPO4 for each light frequency and each vibration that is read; only vibrations marked even by symmetry solve it" width="640">
+
+Accuracy of XOR read from the best single vibration (50 % is a guess), for three lifetimes of the vibrations. `GRACE-2L-OAM`, 1 meV per atom and pulse, 0.1 mÅ noise:
+
+| Crystal | Space group | Quality factor 25 | 50 | 100 |
+|---|---|---|---|---|
+| BPO₄ | I-4 | 97 % | 95 % | 85 % |
+| PbTiO₃ | P4mm | 97 % | 91 % | 81 % |
+| BaTiO₃ | R3m | 99 % | 88 % | 73 % |
+| AlN | P6₃mc | 96 % | 88 % | 77 % |
+| ZnO | P6₃mc | 97 % | 82 % | 77 % |
+| ZnGeP₂ | I-42d | 90 % | 80 % | 73 % |
+| CaF₂ | Fm-3m | 84 % | 79 % | 70 % |
+| Te | P3₁21 | 78 % | 73 % | 67 % |
+| GeTe | R3m | 78 % | 72 % | 64 % |
+| ZnS | F-43m | 81 % | 71 % | 63 % |
+| Bi₂Se₃ | R-3m | 77 % | 70 % | 66 % |
+| MgO | Fm-3m | forbidden | forbidden | forbidden |
+
+The first five are the same at every lifetime; their order is not.
+
+<details>
+<summary>Method, checks and limits</summary>
+
+- **Method:** all cubic and quartic couplings between the vibrations at Γ come from GRACE forces on the primitive cell. The equations of motion are then solved for random bits, and a linear readout is trained on one part of the bits and scored on the rest.
+- **The rule is exact:** in a model crystal, reversing all bits reverses the odd vibrations and leaves the even ones unchanged to 10⁻¹⁴. In the 12 crystals above no vibration broke it.
+- **Control:** without the anharmonic couplings the same crystal keeps its memory, and XOR drops to a guess.
+- **Against the potential itself** (`--verify`): the driven vibration agrees within 0.2–15 % (0.2 % for BPO₄) and the others mostly within 2–16 %. The exception is PbTiO₃, where the others are off by 37 %; its answer is read from the driven vibration, which is right within 1 % (quality factor 50).
+- **Scatter:** ±0.5 % between random seeds for BPO₄.
+- **AND and OR** are not listed, because memory and a threshold are enough for them; they do not test the crystal.
+- **Limits:** the lit volume moves as one (Γ only, fixed cell), at low temperature. Damping is an input, the same quality factor for every mode. The heat of a long pulse train must be removed. How strong the light must be needs Born charges. These are predictions; nobody has measured this yet, as far as we know.
+
+</details>
+
 ### Phonon nodes versus temperature
 
 ```bash
@@ -550,6 +599,7 @@ vasp-grace-tensorpotential/
 │       ├── phonon_berry.py         grace-phonon-berry
 │       ├── chiral_phonons.py       grace-chiral-phonons
 │       ├── light.py                grace-light
+│       ├── compute.py              grace-compute
 │       ├── phonon_tools.py         eigen-solver, Chern numbers, node search, phonopy backend
 │       ├── topology.py             grace-topology
 │       └── moire.py                grace-moire
@@ -597,6 +647,8 @@ The suite checks every module's syntax and `--help`, runs the structure-only too
 - Först, M. et al. Nonlinear phononics as an ultrafast route to lattice control. *Nat. Phys.* **7**, 854–856 (2011). https://doi.org/10.1038/nphys2055 (`grace-light`)
 - Romao, C. P. & Juraschek, D. M. Phonon-induced geometric chirality. *ACS Nano* **18**, 29550–29557 (2024). https://doi.org/10.1021/acsnano.4c05978 (`grace-light`)
 - Zeng, Z. et al. Photo-induced chirality in a nonchiral crystal. *Science* **387**, 431–436 (2025). https://doi.org/10.1126/science.adr4713 (`grace-light`)
+- Jaeger, H. & Haas, H. Harnessing nonlinearity: predicting chaotic systems and saving energy in wireless communication. *Science* **304**, 78–80 (2004). https://doi.org/10.1126/science.1091277 (reservoir computing, `grace-compute`)
+- Dambre, J. et al. Information processing capacity of dynamical systems. *Sci. Rep.* **2**, 514 (2012). https://doi.org/10.1038/srep00514 (`grace-compute`)
 - Zhu et al. (2026), arXiv:2606.31356 (BPO₄ couplings used to check `grace-light`)
 
 </details>

@@ -329,7 +329,7 @@ for script in all_scripts:
 section("7. CLI validation  (--help for all GRACE modules)")
 
 for script in ["active_learning.py", "montecarlo.py", "thermal_conductivity.py",
-               "neb.py", "diffusion.py", "check.py", "qha.py", "finetune.py", "condmat/chiral_phonons.py", "condmat/light.py",
+               "neb.py", "diffusion.py", "check.py", "qha.py", "finetune.py", "condmat/chiral_phonons.py", "condmat/light.py", "condmat/compute.py",
                "condmat/topological_phonons.py", "condmat/phonon_berry.py"]:
     path = os.path.join(SCRIPT_DIR, script)
     rc, out = run([PYTHON, path, "--help"])
@@ -1341,6 +1341,104 @@ if HAS_TP and os.path.isdir(os.path.expanduser("~/.cache/grace/GRACE-2L-SMAX-med
     record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-600:])
 else:
     record(name, "skip", "tensorpotential or the model GRACE-2L-SMAX-medium not installed")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 15. Crystals as computers
+# ──────────────────────────────────────────────────────────────────────────────
+
+section("15. grace-compute")
+
+compute_check = textwrap.dedent("""
+    import numpy as np, warnings; warnings.filterwarnings("ignore")
+    from itertools import combinations_with_replacement
+    from ase.calculators.calculator import Calculator, all_changes
+    from ase.neighborlist import neighbor_list
+    from ase.spacegroup import crystal
+    from ase.build import bulk
+    from vasp_grace.condmat.light import GammaModes, primitive
+    from vasp_grace.condmat import compute as cp
+
+    class Springs(Calculator):
+        # bonds with cubic and quartic terms, at rest in the given structure
+        implemented_properties = ["energy", "forces"]
+        def __init__(self, atoms, cutoff):
+            super().__init__()
+            self.i, self.j, self.D, self.d = neighbor_list("ijDd", atoms, cutoff)
+            self.r0 = atoms.positions.copy(); z = atoms.numbers[self.i] * atoms.numbers[self.j]
+            self.k = np.where(self.d < 2.6, 6.0 + 0.01 * (z % 97), 0.6)
+        def calculate(self, atoms=None, properties=None, system_changes=all_changes):
+            super().calculate(atoms, properties, system_changes)
+            u = atoms.positions - self.r0; v = self.D + u[self.j] - u[self.i]
+            r = np.linalg.norm(v, axis=1); x = r - self.d; k = self.k
+            f = (k * (x - x**2 + 0.7 * x**3) / r)[:, None] * v
+            F = np.zeros_like(u); np.add.at(F, self.i, f)
+            self.results = {"energy": 0.5 * (k * (x**2 / 2 - x**3 / 3 + 0.175 * x**4)).sum(), "forces": F}
+
+    # the reduced set of displacements reaches every quartic coupling
+    for n in (3, 4, 7, 12):
+        have = {tuple(sorted((*t, k))) for t in cp.triples(n) for k in range(n)}
+        assert have == set(combinations_with_replacement(range(n), 4))
+
+    a = primitive(crystal(["P", "B", "O"], [(0, 0, 0), (0, .5, .25), (.138, .26, .131)], spacegroup=82, cellpar=[4.338, 4.338, 6.645, 90, 90, 90]))
+    m = GammaModes(a, Springs(a, 3.6)); L = cp.Lattice(m); print("modes", m.thz.round(1)); assert m.thz[0] > 1
+    # couplings against the potential: the error falls faster than the anharmonic force itself
+    Q = np.random.default_rng(0).normal(size=len(m.w2)) * 0.01 / L.size
+    for s in (1, .5):
+        exact, fit = L.direct(s * Q), L.force(s * Q[None])[0]; print("force error", np.abs(exact - fit).max() / np.abs(exact + L.w2 * s * Q).max())
+    assert np.abs(exact - fit).max() < 0.02 * np.abs(exact + L.w2 * .5 * Q).max()
+
+    s = [x for x, ir in zip(m.sets, m.infrared) if ir and len(x) == 2][-1]
+    pump = L.best_direction(s); U, kind = cp.parity(L, pump); kind = np.array(kind); print(kind)
+    assert {"even", "odd"} <= set(kind)
+    q = L.C[:, s][:, :, s]; best = max(np.linalg.norm(np.einsum("kab,a,b->k", q, c, c) / L.w2 * L.size) for c in cp.directions(2, 720))
+    got = np.linalg.norm(np.einsum("kab,a,b->k", q, pump[s], pump[s]) / L.w2 * L.size); print("direction", got / best); assert got > .9999 * best
+    # the rule itself, exact: reversing every bit reverses odd modes and leaves even ones
+    bits = np.random.default_rng(1).choice([-1., 1.], (3, 12)); E = 1e-3 * len(a); reach = cp.reach_for(L, pump, E, 50, .5)
+    x, y = (cp.drive(L.force, L.w2, pump, b, reach)[0] @ U for b in (bits, -bits)); top = np.abs(x).max()
+    print("parity", np.abs(x + y)[..., kind == "odd"].max() / top, np.abs(x - y)[..., kind == "even"].max() / top)
+    assert np.abs(x + y)[..., kind == "odd"].max() < 1e-9 * top and np.abs(x - y)[..., kind == "even"].max() < 1e-9 * top
+    assert np.abs(x[..., kind == "even"]).max() > 1e-5 * top and np.abs(x[..., kind == "still"]).max(initial=0) < 1e-9 * top
+    # the reduced model against the potential
+    e = cp.verify(L, pump, E, length=5, noise=1e-6); print("against the potential", e); assert max(e) < 0.05
+    # what it computes; a harmonic crystal remembers but cannot multiply
+    r = cp.run(L, pump, E, batch=60, length=46); print({k: round(v, 3) for k, v in r["gates"].items()}, r["memory"], r["pairs"])
+    assert r["gates"]["XOR"] > .75 and r["pairs"] > .2 and abs(r["work"] / E - 1) < .15
+    assert max(r["modes"]["XOR"][kind != "even"]) < .6 and max(r["modes"]["majority"][kind != "odd"]) < .6
+    C, D = L.C, L.D; L.set_couplings(0 * C, 0 * D); h = cp.run(L, pump, E, batch=60, length=46); L.set_couplings(C, D)
+    print("harmonic", h["gates"], h["memory"], h["pairs"]); assert h["pairs"] < .05 and h["gates"]["XOR"] < .6 and h["memory"] > 1.5
+    # rock salt has no even vibration: XOR is forbidden however strong the coupling
+    a = primitive(bulk("NaCl", "rocksalt", a=4.6)); m = GammaModes(a, Springs(a, 3.6)); L = cp.Lattice(m)
+    pump = L.best_direction(m.sets[0]); r = cp.run(L, pump, 20e-3, batch=60, length=46); print(r["parity"], r["gates"])
+    assert "even" not in r["parity"] and "any" not in r["parity"] and r["gates"]["XOR"] < .6 and r["gates"]["majority"] > .85
+    print("OK")
+""")
+name = "grace-compute -- couplings and dynamics match the potential, logic obeys the symmetry rule, no XOR without anharmonicity"
+rc, out = run_with_src(["-W", "ignore", "-c", compute_check], timeout=300)
+record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-500:])
+
+compute_grace = textwrap.dedent("""
+    # fluorite has an even vibration (Raman, T2g) and can do XOR; rock salt has none and cannot
+    import os, subprocess, sys, tempfile
+    from ase.build import bulk
+    os.chdir(tempfile.mkdtemp())
+    best = {}
+    for name, a in (("MgO", bulk("MgO", "rocksalt", a=4.21)), ("CaF2", bulk("CaF2", "fluorite", a=5.46))):
+        a.write("POSCAR", format="vasp")
+        r = subprocess.run([sys.executable, "-W", "ignore", "-m", "vasp_grace.condmat.compute", "--model", sys.argv[1], "--quality", "25"],
+                           capture_output=True, text=True)
+        assert r.returncode == 0 and "holds for every vibration" in r.stdout, r.stdout[-1500:] + r.stderr[-500:]
+        rows = [x.split() for x in open("compute_modes.dat") if x[0] != "#"]
+        best[name] = max((float(x[4]), x[2]) for x in rows); print(name, best[name])
+    assert best["MgO"][0] < .6 and best["CaF2"][0] > .7 and best["CaF2"][1] == "even"
+    print("OK")
+""")
+name = "GRACE: CaF2 computes XOR in its Raman vibration, MgO cannot"
+if HAS_TP:
+    rc, out = run_with_src(["-W", "ignore", "-c", compute_grace, GRACE_MODEL], timeout=600)
+    record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-600:])
+else:
+    record(name, "skip", "tensorpotential not installed")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
