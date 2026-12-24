@@ -1116,7 +1116,7 @@ def main():
                         help="Bands within this many THz at a node form one multiplet (default: 0.001 "
                              "with phonopy, whose degeneracies are exact; 0.05 with --fc ase).")
     t_grp = parser.add_argument_group("phonon topology versus temperature (needs phonopy with symfc; "
-                                      "classical MD; see the README for what it resolves)")
+                                      "classical MD; see docs/guide/phonons.md for what it resolves)")
     t_grp.add_argument("--temperature", type=float, nargs="+", metavar="T",
                        help="Follow the nodes from 0 K through these temperatures (K), using effective "
                             "force constants fitted from GRACE MD.")
