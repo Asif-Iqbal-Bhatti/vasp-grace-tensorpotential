@@ -456,7 +456,7 @@ grace-compute --poscar POSCAR                 # what can this crystal compute, a
 grace-compute --poscar POSCAR --verify        # also check against dynamics on the potential itself
 ```
 
-Send bits into a crystal as terahertz pulses, with the sign of the field as 0 or 1. The atoms remember earlier pulses for as long as they ring, and the anharmonic coupling between vibrations multiplies them. The answer of a logic operation can then be read from how the atoms move, with fixed weights. This is reservoir computing, with the lattice as the computer. `grace-compute` tells you what a given crystal can compute this way, which vibration to read, and what its symmetry forbids. We found no published tool that does this for a crystal lattice.
+Send bits into a crystal as terahertz pulses, with the sign of the field as 0 or 1. The atoms remember earlier pulses for as long as they ring, and the anharmonic coupling between vibrations multiplies them. The answer of a logic operation can then be read from how the atoms move, with fixed weights. This is reservoir computing, with the lattice as the computer. `grace-compute` tells you what a given crystal can compute this way, which vibration to read, and what its symmetry forbids. The closest work we found is a chip that computes with phonons and magnons (Yaremkevich et al. 2023); we found no published tool that predicts the logic of a crystal lattice from its structure.
 
 **Symmetry sets selection rules for logic.** If a symmetry of the crystal reverses the driven vibration, every other vibration is even or odd under it. Even ones can hold XOR but no memory of single bits or majority votes; odd ones the reverse. The space group alone decides which vibration can hold which answer, before any calculation. MgO has no even vibration, so this scheme cannot make it compute XOR, however strong the light.
 
@@ -481,7 +481,7 @@ Accuracy of XOR read from the best single vibration (50 % is a guess), for three
 | Bi₂Se₃ | R-3m | 77 % | 70 % | 66 % |
 | MgO | Fm-3m | forbidden | forbidden | forbidden |
 
-The first five are the same at every lifetime; their order is not.
+The top four at quality factor 100 are also among the top five at the other two; the order in between changes with the lifetime.
 
 <details>
 <summary>Method, checks and limits</summary>
@@ -648,6 +648,7 @@ The suite checks every module's syntax and `--help`, runs the structure-only too
 - Romao, C. P. & Juraschek, D. M. Phonon-induced geometric chirality. *ACS Nano* **18**, 29550–29557 (2024). https://doi.org/10.1021/acsnano.4c05978 (`grace-light`)
 - Zeng, Z. et al. Photo-induced chirality in a nonchiral crystal. *Science* **387**, 431–436 (2025). https://doi.org/10.1126/science.adr4713 (`grace-light`)
 - Jaeger, H. & Haas, H. Harnessing nonlinearity: predicting chaotic systems and saving energy in wireless communication. *Science* **304**, 78–80 (2004). https://doi.org/10.1126/science.1091277 (reservoir computing, `grace-compute`)
+- Yaremkevich, D. D. et al. On-chip phonon-magnon reservoir for neuromorphic computing. *Nat. Commun.* **14**, 8296 (2023). https://doi.org/10.1038/s41467-023-43891-y (`grace-compute`)
 - Dambre, J. et al. Information processing capacity of dynamical systems. *Sci. Rep.* **2**, 514 (2012). https://doi.org/10.1038/srep00514 (`grace-compute`)
 - Zhu et al. (2026), arXiv:2606.31356 (BPO₄ couplings used to check `grace-light`)
 
