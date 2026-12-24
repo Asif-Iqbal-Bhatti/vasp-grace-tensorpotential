@@ -329,7 +329,7 @@ for script in all_scripts:
 section("7. CLI validation  (--help for all GRACE modules)")
 
 for script in ["active_learning.py", "montecarlo.py", "thermal_conductivity.py",
-               "neb.py", "diffusion.py", "check.py", "qha.py", "finetune.py", "condmat/chiral_phonons.py", "condmat/light.py", "condmat/compute.py",
+               "neb.py", "diffusion.py", "check.py", "qha.py", "finetune.py", "distinguish.py", "condmat/chiral_phonons.py", "condmat/light.py", "condmat/compute.py",
                "condmat/topological_phonons.py", "condmat/phonon_berry.py"]:
     path = os.path.join(SCRIPT_DIR, script)
     rc, out = run([PYTHON, path, "--help"])
@@ -1436,6 +1436,68 @@ compute_grace = textwrap.dedent("""
 name = "GRACE: CaF2 computes XOR in its Raman vibration, MgO cannot"
 if HAS_TP:
     rc, out = run_with_src(["-W", "ignore", "-c", compute_grace, GRACE_MODEL], timeout=600)
+    record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-600:])
+else:
+    record(name, "skip", "tensorpotential not installed")
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 16. Telling structures apart
+# ──────────────────────────────────────────────────────────────────────────────
+
+section("16. grace-distinguish")
+
+distinguish_check = textwrap.dedent("""
+    import numpy as np
+    from ase.build import bulk
+    from ase.spacegroup import crystal
+    from vasp_grace import distinguish as d
+    from vasp_grace.condmat.light import operations, primitive
+    # powder diffraction of silicon: textbook angles and extinctions
+    p = d.powder(bulk("Si", "diamond", a=5.4309)); big = p[p[:, 1] > 5]
+    assert np.allclose(big[:5, 0], [28.44, 47.30, 56.12, 69.13, 76.38], atol=0.02), big
+    assert np.allclose(big[:, 1], [100, 66.7, 39.6, 10.7, 16.3, 23.5], atol=5), big  # pymatgen, tabulated form factors, no thermal motion
+    # the pattern does not depend on the choice of cell
+    q = d.powder(bulk("Si", "diamond", a=5.4309, cubic=True)); assert np.allclose(p, q, atol=1e-6)
+    # what symmetry allows
+    def tests(a): return list(d.symmetry_tests(operations(primitive(a))).values())  # SHG, pyro, optical activity, birefringence
+    quartz = crystal(["Si", "O"], [(.47, 0, 1/3), (.4133, .2672, .119 + 1/3)], spacegroup=152, cellpar=[4.916, 4.916, 5.405, 90, 90, 120])
+    assert tests(bulk("NaCl", "rocksalt", a=5.64)) == [False, False, False, False]
+    assert tests(bulk("ZnS", "zincblende", a=5.41)) == [True, False, False, False]
+    assert tests(bulk("ZnS", "wurtzite", a=3.82, c=6.26)) == [True, True, False, True]
+    assert tests(quartz) == [True, False, True, True]
+    # markers and the smallest set of measurements
+    assert d.best_marker(np.array([10., 20., 30.]), np.array([10.5, 29.]), lambda x: np.ones_like(x)) == (20.0, 9.0)
+    t = lambda k, s: dict(kind=k, separation=s, text="")
+    pairs = {("a", "b"): [t("Raman", 3.), t("density", .5)], ("a", "c"): [t("density", 4.), t("Raman", 1.5)], ("b", "c"): [t("density", .1)]}
+    assert d.fewest(pairs) == (["Raman", "density"], {("b", "c")})
+    print("OK")
+""")
+name = "grace-distinguish -- textbook silicon pattern, symmetry-allowed effects, markers, smallest set of measurements"
+rc, out = run_with_src(["-W", "ignore", "-c", distinguish_check], timeout=300)
+record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-500:])
+
+distinguish_grace = textwrap.dedent("""
+    # anatase against rutile: the known markers; left against right quartz: nothing separates them
+    import os, subprocess, sys, tempfile
+    from ase.spacegroup import crystal
+    os.chdir(tempfile.mkdtemp())
+    crystal(["Ti", "O"], [(0, 0, 0), (.305, .305, 0)], spacegroup=136, cellpar=[4.594, 4.594, 2.959, 90, 90, 90]).write("rutile.vasp", format="vasp", sort=True)
+    crystal(["Ti", "O"], [(0, 0, 0), (0, 0, .208)], spacegroup=141, cellpar=[3.785, 3.785, 9.514, 90, 90, 90]).write("anatase.vasp", format="vasp", sort=True)
+    q = crystal(["Si", "O"], [(.47, 0, 1/3), (.4133, .2672, .119 + 1/3)], spacegroup=152, cellpar=[4.916, 4.916, 5.405, 90, 90, 120])
+    q.write("right.vasp", format="vasp", sort=True); q.set_scaled_positions(-q.get_scaled_positions()); q.write("left.vasp", format="vasp", sort=True)
+    def run(*f):
+        r = subprocess.run([sys.executable, "-W", "ignore", "-m", "vasp_grace.distinguish", "--model", sys.argv[1], "--poscars", *f], capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout[-800:] + r.stderr[-800:]
+        return open("distinguish_summary.txt", encoding="utf-8").read()
+    s = run("rutile.vasp", "anatase.vasp"); print(s)
+    assert "Raman lines 4, infrared 4" in s and "Raman lines 6, infrared 3" in s and "all candidates: powder diffraction" in s
+    s = run("right.vasp", "left.vasp"); assert "mirror images" in s and "none of these is clear enough" in s, s
+    print("OK")
+""")
+name = "GRACE: rutile and anatase are told apart, left and right quartz are not"
+if HAS_TP:
+    rc, out = run_with_src(["-W", "ignore", "-c", distinguish_grace, GRACE_MODEL], timeout=900)
     record(name, "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-600:])
 else:
     record(name, "skip", "tensorpotential not installed")
