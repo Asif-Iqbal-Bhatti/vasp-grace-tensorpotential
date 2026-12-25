@@ -611,9 +611,9 @@ Start every phonon run in a new folder. Finished displacements in \file{phonon/}
 \section{Elastic constants}
 With \texttt{ISIF} ${\ge}\,3$ the phonon run is followed by the elastic constants. The \texttt{elastic} package strains the cell in the ways its symmetry requires, in five steps of up to 0.33~\% (0.33$^\circ$ for angles). The atoms relax in every strained cell, and $\sigma_i=\sum_j C_{ij}\,\varepsilon_j$ is solved by least squares. The program warns if the stress of the starting cell is above 1~GPa. The result, \file{ELASTIC_Cij_GPa.dat}, is also the input of \cmd{grace-dislocation}.
 
-\section{Differences from VASP}
+\section{Compared with VASP}
 \begin{itemize}
-\item \textbf{Stress.} The line \texttt{in kB} in \file{OUTCAR} has the sign of ASE: a compressed crystal shows negative values. VASP prints them as positive. For the silicon cell of Chapter~\ref{ch:start}, compressed from 5.45 to 5.40~\AA, the first step gives $-26.4$~kB.
+\item \textbf{Stress.} The line \texttt{in kB} in \file{OUTCAR} has the sign and order of VASP: a compressed crystal shows positive values. For the silicon cell of Chapter~\ref{ch:start}, compressed from 5.45 to 5.40~\AA, the first step gives $+26.4$~kB. The release 2.3.0 of 24~December 2026 and older ones print the opposite sign.
 \item \textbf{\texttt{POTCAR}.} If there is none, a placeholder with the element names is written for programs that look for one. It cannot be used for a VASP run.
 \item \textbf{Energies.} \texttt{F} and \texttt{E0} are the same number, because there are no electrons to smear. Do not compare them with energies from VASP or from another GRACE model.
 \item \textbf{One tag per line.} A line such as \texttt{NSW = 100 ; ISIF = 2} cannot be read, and the default is used without a message.
@@ -1345,7 +1345,7 @@ Phonon angular momentum & $\hbar$ \\\bottomrule
 \end{tabular}
 \end{table}
 
-\runin{Stress} Negative values mean that the crystal is compressed (ASE). VASP uses the opposite sign.
+\runin{Stress} In \file{OUTCAR}, positive values mean that the crystal is compressed, as in VASP. In Python, \texttt{atoms.get\_stress()} has the opposite sign (ASE).
 
 \runin{Unstable vibrations} An imaginary frequency is written as a negative number.
 

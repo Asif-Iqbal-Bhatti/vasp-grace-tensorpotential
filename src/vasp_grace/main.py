@@ -191,8 +191,9 @@ def make_dos_plot(dos, filename="phonon_dos.png"):
 
 def format_outcar_block(atoms, energy, forces, stress_voigt, step):
     """Format a single iteration block for the OUTCAR file mimicking VASP style."""
+    # VASP prints minus the stress: a compressed crystal has positive values
     eV_to_kB = 1602.1766208
-    s_xx, s_yy, s_zz, s_yz, s_xz, s_xy = stress_voigt * eV_to_kB
+    s_xx, s_yy, s_zz, s_yz, s_xz, s_xy = -stress_voigt * eV_to_kB
 
     lines = [
         "--------------------------------------------------------------------------------",

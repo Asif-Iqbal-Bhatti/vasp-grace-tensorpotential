@@ -1695,6 +1695,7 @@ main_check = textwrap.dedent(r"""
     from ase.build import bulk
     from ase.calculators.emt import EMT
     from ase.io import read, write
+    from ase.units import GPa
     M.load_calculator = lambda *a, **k: EMT()                 # simple forces in place of GRACE
     def run(name, atoms, **incar):
         os.makedirs(name); os.chdir(name); write("POSCAR", atoms, format="vasp"); sys.argv = ["vasp-grace"]
@@ -1703,6 +1704,11 @@ main_check = textwrap.dedent(r"""
     cu = bulk("Cu", a=3.6); cell = bulk("Cu", a=3.7, cubic=True); shaken = cell.copy(); shaken.rattle(.05, seed=1)
     base = {"POTCAR", "OUTCAR", "OSZICAR", "CONTCAR"}
     f, out = run("static", cell); assert base <= f and "XDATCAR" not in f and out.count(" STEP ") == 1
+    # The stress has the sign and the order of VASP: XX YY ZZ XY YZ ZX in kB, positive if compressed
+    kB = lambda out: np.array(out.split("in kB")[1].split()[:6], float)
+    assert kB(out)[:3].max() < -10 and kB(run("small", bulk("Cu", a=3.5, cubic=True))[1])[:3].min() > 10
+    skew = cu.copy(); skew.set_cell(cu.cell[:] @ (np.eye(3) + [[-.02, .01, .02], [0, .01, .03], [0, 0, -.03]]), scale_atoms=True); f, out = run("skew", skew)
+    skew.calc = EMT(); assert np.allclose(-0.1 * GPa * kB(out)[[0, 1, 2, 4, 5, 3]], skew.get_stress(), atol=1e-7) and np.ptp(np.abs(kB(out)[3:])) > 1
     f, out = run("relax", shaken, IBRION=2, NSW=200, ISIF=3, EDIFFG=-.01); assert base | {"XDATCAR", "grace_opt.log", "grace_opt.traj"} <= f
     end = read("relax/CONTCAR"); assert abs(end.get_volume() ** (1 / 3) - 3.59) < .02
     f, out = run("fixed", shaken, IBRION=1, NSW=50, ISIF=2); assert np.allclose(read("fixed/CONTCAR").cell, shaken.cell, atol=1e-6)
