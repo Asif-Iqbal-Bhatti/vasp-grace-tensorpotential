@@ -357,7 +357,7 @@ Then type \cmd{vasp-grace}.
 \file{OSZICAR} has one line per step. The first and the last ones are:
 \begin{lstlisting}
       1 F= -1.08364520E+01 E0= -1.08364520E+01  d E = 0.00000000E+00
-     21 F= -1.08446952E+01 E0= -1.08446952E+01  d E = 0.00000000E+00
+     21 F= -1.08446952E+01 E0= -1.08446952E+01  d E =-2.44063028E-08
 \end{lstlisting}
 The relaxed cell is in \file{CONTCAR}. Its lattice constant is 5.447~\AA, 0.3~\% above the measured 5.431~\AA.
 
@@ -564,7 +564,7 @@ Both are done by ASE. vasp-grace attaches an observer, \fn{VaspWriterObserver}, 
 Route & Tag & Effect \\\midrule
 Relaxation & \texttt{ISIF = 3} & positions and cell (\fn{FrechetCellFilter}) \\
  & \texttt{ISIF = 4} & positions and cell shape, volume fixed \\
- & other & positions only \\\midrule
+ & other & positions only; above 4 with a warning \\\midrule
 MD & \texttt{ISIF} ${\ge}\,3$ & variable cell at 1 bar (NPT, \fn{MTKNPT}); \texttt{MDALGO} is not used. Damping times: 100 steps (temperature), 1000 steps (pressure) \\
  & \texttt{ISIF} $<3$, \texttt{MDALGO = 0} & constant energy (NVE, velocity Verlet) \\
  & \texttt{ISIF} $<3$, \texttt{MDALGO = 1} & constant temperature, Andersen, collision probability $10^{-4}$ \\
@@ -573,7 +573,7 @@ MD & \texttt{ISIF} ${\ge}\,3$ & variable cell at 1 bar (NPT, \fn{MTKNPT}); \text
 \end{tabularx}
 \end{table}
 
-MD starts from random velocities for \incar{TEBEG}, without drift or rotation of the whole cell.
+MD starts from random velocities for \incar{TEBEG}, without drift or rotation of the whole cell. At constant energy a relaxed crystal then settles at about half of \incar{TEBEG}, as in VASP. The thermostats bring it back: Berendsen within 1~ps, Langevin after about 10~ps, Andersen after some 10\,000 steps. The last lines of the output give the temperature that was really reached and warn if it is off.
 
 \section{Phonons}\label{sec:phonons}
 \incar{IBRION} = 5 and 6 do the same. The program moves each atom of your cell by a small distance $\pm\delta$, inside a $3\times3\times3$ supercell that it builds itself, and collects the forces. From these follow the force constants and the frequencies,
@@ -595,26 +595,31 @@ $\delta$ is 0.015~\AA, or \incar{POTIM} if that lies between 0 and 0.2. Give the
   \node[data,text width=3.9cm] (o3) at (q2 -| o1) {phonon\_dos.dat, .png};
   \node[ask,below=of q2] (q3) {\texttt{ISIF} ${\ge}\,3$?};
   \node[data,text width=3.9cm] (o4) at (q3 -| o1) {ELASTIC\_Cij\_GPa.dat, \ldots};
-  \node[act,text width=3.6cm] (e1) at (q3 -| d) {strain the cell, relax the atoms, fit stress to strain};
+  \node[act,text width=3.6cm] (e1) at (q3 -| d) {strain the cell, relax the atoms, read the stress};
   \draw[go] (p)--(d); \draw[go] (d)--(fc); \draw[go] (fc)--(o1); \draw[go] (fc)--(q1); \draw[go] (q1)--(q2); \draw[go] (q2)--(q3);
   \draw[go] (q1)--node[lab]{yes}(o2); \draw[go] (q2)--node[lab]{yes}(o3); \draw[go] (q3)--node[lab]{yes}(e1);
   \draw[go] (e1.south) -- ++(0,-4mm) -| (o4.south);
 \end{tikzpicture}
-\caption[The phonon route]{The phonon route: \fn{run_ase_phonons}, then \fn{run_elastic_tensor_with_jochym}. The mesh of the density of states comes from \file{QPOINTS} or \file{KPOINTS}, otherwise it is $20\times20\times20$.}
+\caption[The phonon route]{The phonon route: \fn{run_ase_phonons}, then \fn{run_elastic_tensor}. The mesh of the density of states comes from \file{QPOINTS} or \file{KPOINTS}, otherwise it is $20\times20\times20$.}
 \label{fig:phonon}
 \end{figure}
 
 The forces of finished displacements are kept in \file{phonon/} and used again only for the same crystal, model and displacement. An interrupted run continues where it stopped.
 
 \section{Elastic constants}
-With \texttt{ISIF} ${\ge}\,3$ the phonon run is followed by the elastic constants. The \texttt{elastic} package strains the cell in the ways its symmetry requires, in five steps of up to 0.33~\% (0.33$^\circ$ for angles). The atoms relax in every strained cell, and $\sigma_i=\sum_j C_{ij}\,\varepsilon_j$ is solved by least squares. The program warns if the stress of the starting cell is above 1~GPa. The result, \file{ELASTIC_Cij_GPa.dat}, is also the input of \cmd{grace-dislocation}.
+With \texttt{ISIF} ${\ge}\,3$ the phonon run is followed by the elastic constants. The cell is strained by $\pm0.5$~\% in each of the six possible ways, the atoms relax, and the change of the stress gives one column of the table:
+\begin{equation}
+  C_{ij}=\frac{\sigma_i(+\varepsilon_j)-\sigma_i(-\varepsilon_j)}{2\,\varepsilon_j},\qquad i,j = xx,\,yy,\,zz,\,yz,\,xz,\,xy .
+\end{equation}
+This works for every crystal class and for a cell in any orientation; the axes are $x$, $y$, $z$ of your \file{POSCAR}. The table is then averaged over the symmetry of the crystal. \file{ELASTIC_fit_info.txt} says how much this changed it, which is a measure of the numerical noise, and whether the crystal is stable against strain. Relax the cell before: the program warns if its stress is above 1~GPa. \file{ELASTIC_Cij_GPa.dat} is also the input of \cmd{grace-dislocation}.
 
 \section{Compared with VASP}
 \begin{itemize}
 \item \textbf{Stress.} The line \texttt{in kB} in \file{OUTCAR} has the sign and order of VASP: a compressed crystal shows positive values. For the silicon cell of Chapter~\ref{ch:start}, compressed from 5.45 to 5.40~\AA, the first step gives $+26.4$~kB. Older copies print the opposite sign (Section~\ref{sec:repeat}).
 \item \textbf{\texttt{POTCAR}.} If there is none, a placeholder with the element names is written for programs that look for one. It cannot be used for a VASP run.
 \item \textbf{Energies.} \texttt{F} and \texttt{E0} are the same number, because there are no electrons to smear. Do not compare them with energies from VASP or from another GRACE model.
-\item \textbf{\texttt{INCAR}.} Several tags on one line are separated by \texttt{;} as in VASP. If a value cannot be read, the program prints a warning and uses the default. Tags that it does not know are ignored.
+\item \textbf{\texttt{INCAR}.} Several tags on one line are separated by \texttt{;} as in VASP. If a value cannot be read, the program prints a warning and uses the default. Tags that it does not use are listed at the start.
+\item \textbf{Not finished.} If a relaxation still has forces above \incar{EDIFFG} after \incar{NSW} steps, the program says so at the end.
 \end{itemize}
 
 % ═════════════════════════════════════════════════════════════════════════════
@@ -803,6 +808,8 @@ grace-lihopping --arrhenius --temps 600 800 1000 \
 
 \runin{Method} A jump counts only if the ion stays at the new site for at least \opt{--min_sojourn} frames. This removes ions that only shake across the border between two sites. The sites move with the cell if it changes. The mean stay at a site is the time that ions spend there, divided by the number of departures.
 
+\runin{Checked} Ions that jump between known sites at known times.
+
 \runin{Limits} The sites are fixed. If the framework itself changes, use \cmd{grace-diffusion}.
 
 % ─────────────────────────────────────────────────────────────────────────────
@@ -834,15 +841,17 @@ grace-qha --poscar POSCAR_alpha --compare POSCAR_beta --supercell 4 4 4 --tmax 6
 \begin{lstlisting}
 grace-kappa --poscar POSCAR --temperature 300 --steps 200000
 \end{lstlisting}
-\facts{\file{POSCAR}: a cell that is long along $z$, with $a$ and $b$ perpendicular to it}{\file{kappa_summary.txt}, \file{temperature_profile.dat}, \file{temperature_profile.png}, \file{kappa_convergence.dat}, \file{CONTCAR_kappa}}{any; default \mdl{GRACE-2L-OAM}}{\module{thermal_conductivity.py}}{grace-kappa}
-\flow{POSCAR}{cut the cell into slabs along $z$}{MuellerPlatheNEMD}{MD; swap the fastest and slowest atoms of two slabs}{MuellerPlatheNEMD}{slope of the temperature}{MuellerPlatheNEMD}{temperature\_\\profile.dat\\kappa\_summary.txt}
+\facts{\file{POSCAR}: a cell that is long along $c$}{\file{kappa_summary.txt}, \file{temperature_profile.dat}, \file{temperature_profile.png}, \file{kappa_convergence.dat}, \file{CONTCAR_kappa}}{any; default \mdl{GRACE-2L-OAM}}{\module{thermal_conductivity.py}}{grace-kappa}
+\flow{POSCAR}{cut the cell into slabs along $c$}{MuellerPlatheNEMD}{MD; swap the fastest and slowest atoms of two slabs}{MuellerPlatheNEMD}{slope of the temperature}{MuellerPlatheNEMD}{temperature\_\\profile.dat\\kappa\_summary.txt}
 
 \runin{Method} Every \opt{--swap_interval} steps, the fastest atom of the cold slab and the slowest atom of the same element in the hot slab exchange their velocities along $z$ \cite{plathe}. The program itself carries the energy $\Delta E$ and therefore knows the heat flow. It runs both ways through the cell, hence the factor 2:
 \begin{equation}
   J=\frac{\Delta E}{2\,t\,A},\qquad \kappa=\frac{J}{|dT/dz|}.
 \end{equation}
 
-\runin{Limits} The result grows with the length of the cell. Repeat it for longer cells and extrapolate. Check in \file{kappa_convergence.dat} that it has settled. There is no thermostat: the summary gives the mean temperature that was really reached. Units, exchange and formula are tested on known cases, but a complete run has not yet been compared with a known conductivity.
+\runin{Checked} A Lennard-Jones liquid near its triple point (density 0.849, 1500 atoms, six runs) gives $6.83\pm0.22$ in reduced units. Published values are 7.1 \cite{allenli} and $6.99\pm0.03$ \cite{viscardy}.
+
+\runin{Limits} In a crystal the result grows with the length of the cell, because a short cell cuts off the vibrations that carry heat far. Never use the value of one cell: repeat it for longer cells and extrapolate $1/\kappa$ against $1/L$. An example is CsI with \mdl{GRACE-2L-OMAT-large-ft-E}, the measured lattice constant, a cell of 73~\AA{} and a run of 120~ps: it gives $0.31\pm0.06$~W/mK, while 1.08~W/mK is measured \cite{gerlich}. Longer cells were not tried, so this is no test of the model. The error in \file{kappa_summary.txt} is the noise of the run only. There is no thermostat: the summary gives the mean temperature that was really reached. Check in \file{kappa_convergence.dat} that the value has settled.
 
 % ═════════════════════════════════════════════════════════════════════════════
 \chapter{Tools that build and compare structures}\label{ch:struct}
@@ -860,6 +869,8 @@ grace-dislocation --poscar POSCAR --type edge --burgers 2.8 \
 
 The field is anisotropic if you give \opt{--elastic}, and isotropic otherwise.
 
+\runin{Checked} The step across the cut is the Burgers vector, and a dislocation along another axis gives the field of the turned crystal.
+
 % ─────────────────────────────────────────────────────────────────────────────
 \tool{grace-moire}{Build twisted layers}{Puts two copies of a layer on top of each other with a twist, in a cell that is exactly periodic.}
 \begin{lstlisting}
@@ -875,6 +886,10 @@ grace-moire --poscar POSCAR --m 5 --n 6 --gap 3.35 --relax
 \end{equation}
 with $m^2+mn+n^2$ cells in each layer. For $m,n=5,6$ the angle is 6.01$^\circ$. The magic angle of graphene, 1.05$^\circ$, needs $m,n=31,32$ and has 11908 atoms.
 
+\file{stacking_map.dat} names the stacking at each atom of the upper layer: AA (no shift), AB (or BA), or the saddle point SP between two AB regions, whichever is closest.
+
+\runin{Checked} Every atom keeps the neighbours of the flat layer, for hexagonal and square lattices; layers with a known shift get the right label.
+
 \runin{Limits} The two layers are identical. Forces between layers are weak, so check them against DFT before you trust small height differences.
 
 % ─────────────────────────────────────────────────────────────────────────────
@@ -888,7 +903,11 @@ grace-topology --poscar POSCAR_crystal --compare POSCAR_glass --pbc
 
 \runin{Method} Atoms closer than $r$ are joined. As $r$ grows, the tool counts separate pieces ($\beta_0$), rings ($\beta_1$) and closed holes ($\beta_2$). The three curves are a fingerprint of the structure.
 
-\runin{Limits} Use \opt{--pbc} for crystals; without it, the edges of the cell count as surfaces. Without gudhi, rings are counted approximately and holes are only estimated.
+With \opt{--pbc}, rings and holes may cross the edges of the cell.
+
+\runin{Checked} A ring of six atoms, also when the edge of the cell cuts it, and the hollow of an octahedron.
+
+\runin{Limits} Use \opt{--pbc} for crystals; without it, the edges of the cell count as surfaces. The cell must then be wider than twice \opt{--rmax}; the tool warns if it is not. Without gudhi, rings are counted approximately and holes are only estimated.
 
 % ─────────────────────────────────────────────────────────────────────────────
 \tool{grace-calibrate}{Correct the model with measurements}{Uses a few measured lattice constants and Raman or infrared lines to correct a model. No DFT and no training are needed.}
@@ -1000,7 +1019,7 @@ grace-topo-phonons --poscar POSCAR --node 0 0 0 --temperature 100 300 600
 \begin{equation}
   C=\frac{1}{2\pi}\sum_{\square}F_\square,\qquad F_\square=-\arg\,(U_1U_2U_3U_4),\qquad U=\frac{\det\langle u(\mathbf q)|u(\mathbf q')\rangle}{|\det\langle u(\mathbf q)|u(\mathbf q')\rangle|}.
 \end{equation}
-The result is a whole number, $\pm1$ for a Weyl point. All charges in the zone must add up to zero, and \opt{--search} uses this to tell whether it missed one. With \opt{--temperature}, the force constants are fitted to MD at each temperature \cite{tdep,symfc}.
+The result is a whole number, $\pm1$ for a Weyl point. On the path, two bands cross where they trade their vibrations between two points. All charges in the zone must add up to zero, and \opt{--search} uses this to tell whether it missed one. With \opt{--temperature}, the force constants are fitted to MD at each temperature \cite{tdep,symfc}.
 
 \runin{Checked} Model systems with known charges; CoSi has charge 2 at $\Gamma$ and at R, as published and measured \cite{cosi1,cosi2}.
 
@@ -1015,15 +1034,15 @@ grace-phonon-berry --poscar POSCAR --curvature --nkx 30 --nky 30
 \facts{\file{POSCAR}}{\file{phonon_zak.dat}, \file{phonon_zak.png}, \file{phonon_berry_summary.txt}; with \opt{--curvature} also \file{phonon_berry_curv.dat}, \file{phonon_chern.dat}, \file{phonon_chern.png}}{any; default \mdl{GRACE-2L-OAM}}{\module{phonon_berry.py}}{grace-phonon-berry}
 \flow{POSCAR}{force constants}{phonopy_phonons}{phase along the line}{compute_zak_phases}{curvature on a plane}{compute_berry_curvature_2d}{phonon\_zak.dat\\phonon\_chern.dat}
 
-\runin{Method} Band $n$ collects a phase on its way through the zone:
+\runin{Method} Band $n$ collects a phase on a line through the zone that ends at an equivalent point:
 \begin{equation}
   \gamma_n=-\,\mathrm{Im}\,\ln\prod_{j}\langle u_n(\mathbf k_j)|u_n(\mathbf k_{j+1})\rangle .
 \end{equation}
-The phase of a band is 0 (trivial) or $\pi$ (topological) if the crystal has inversion symmetry.
+\opt{--path} gives the line: it starts at the first point and goes through the second one until it closes. If the crystal has an inversion centre, positions are measured from it, and the phase is 0 or $\pi$. Which of the two is called trivial depends on the centre that is used, so compare bands, or crystals described in the same way. Bands that touch along the line share one phase, which is printed for the group.
 
-\runin{Checked} On the plane $k_z=0$ of CoSi the total is exactly zero for all 24 bands, as time reversal requires.
+\runin{Checked} A chain with two alternating springs: the phase is 0 or $\pi$ as known, and changes when the springs are exchanged. On the plane $k_z=0$ of CoSi the total is exactly zero for all 24 bands, as time reversal requires.
 
-\runin{Limits} Bands that touch along the line have no phase of their own.
+\runin{Limits} A line whose points never repeat is refused.
 
 % ─────────────────────────────────────────────────────────────────────────────
 \tool{grace-chiral-phonons}{Rotating vibrations}{Finds vibrations in which the atoms go round in circles, and the sense of the rotation.}
@@ -1166,8 +1185,13 @@ Two trends stand out. Crystals come out slightly too large, and vibrations too s
 \caption{The methods against independent codes and exact answers.}\label{tab:methods}
 \begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X@{}}\toprule
 Command & Check \\\midrule
-\cmd{grace-qha} & agrees with the quasi-harmonic code of phonopy; $S=-dG/dT$ and $V=dG/dP$ hold \\
+\cmd{grace-qha} & agrees with the quasi-harmonic code of phonopy; $S=-dG/dT$ and $V=dG/dP$ hold; the primitive and the conventional cell give the same heat capacity \\
 \cmd{grace-diffusion} & random walkers with known diffusion, conductivity and activation energy \\
+\cmd{vasp-grace} & elastic constants agree with the curvature of the energy, also for a turned crystal \\
+\cmd{grace-kappa} & Lennard-Jones liquid: $6.83\pm0.22$, published 7.1 and $6.99\pm0.03$ (reduced units) \\
+\cmd{grace-mc} & mean energy of an atom on a spring; occupation of two sites \\
+\cmd{grace-phonon-berry} & a chain with two springs: phases 0 and $\pi$ \\
+\cmd{grace-topology} & a ring and an octahedron, inside the cell and across its edge \\
 \cmd{grace-topo-phonons} & model bands with charges $\pm1$, $\pm2$ and $(+2,0,-2)$; charges of CoSi as published \\
 \cmd{grace-choreography} & widths of the silicon line agree with phono3py within 4~\% for the same forces \\
 \cmd{grace-light} & couplings of BPO$_4$ against DFT: right relative signs, typically within a factor of 1.5; MD of a model crystal agrees within 0.1~\% \\
@@ -1185,12 +1209,20 @@ These errors were corrected on 25~December 2026. Repeat such results if they com
 
 \begin{itemize}
 \item \textbf{\cmd{grace-lihopping}:} all rates. Many jumps were missed, and with \opt{--stride} the time was too short. The mean stay was too long for sites that are often empty.
-\item \textbf{\cmd{grace-kappa}:} all conductivities. The run was at about half the temperature, and in compounds energy was not conserved.
+\item \textbf{\cmd{grace-kappa}:} all conductivities. The run was at about half the temperature, energy was not conserved in compounds, tilted cells had the wrong cross-section, and pure noise could give a number.
 \item \textbf{Phonons:} a second crystal in the same folder got the frequencies of the first one. Some triclinic cells had wrong frequencies at $\Gamma$.
+\item \textbf{\cmd{grace-qha}} and the tools of Chapter~\ref{ch:phonons} with a \file{POSCAR} that is not a primitive cell, such as the cube of an \texttt{fcc} crystal: part of the vibrations was missing.
+\item \textbf{\cmd{grace-topo-phonons}} along a path: the number of band inversions was always 0, and some labels stood at the wrong place. The Weyl points and their charges were right.
 \item \textbf{MD with \texttt{ISIF = 3}:} \file{XDATCAR} had the first cell only, so other tools read wrong structures.
-\item \textbf{\cmd{grace-dislocation}} with \opt{--elastic} but without \opt{--method}: the field was isotropic.
+\item \textbf{Elastic constants} of tetragonal ($C_{44}$ was zero), trigonal, monoclinic and triclinic crystals, and of any crystal that is not placed along the usual axes.
+\item \textbf{\cmd{grace-moire}:} all twisted cells: the upper layer did not fit the cell. The stacking map was wrong too.
+\item \textbf{\cmd{grace-phonon-berry}:} all Zak phases. They were always 0.
+\item \textbf{\cmd{grace-topology}} with gudhi: distances of rings and holes were half of the true ones, and \opt{--pbc} had no effect on them.
+\item \textbf{\cmd{grace-active-learning}} and \textbf{\cmd{grace-mc}} with several models: the uncertainty missed models that disagree on the direction of a force. Frame numbers were wrong with \opt{--stride}.
+\item \textbf{\cmd{grace-mc}} with \emph{Selective dynamics}: fixed atoms were moved.
+\item \textbf{\cmd{grace-dislocation}} with \opt{--elastic} but without \opt{--method}: the field was isotropic. Dislocations of mixed type were too long by a factor $\sqrt2$, and with elastic constants a line or plane that is not along the axes was wrong.
 \item \textbf{\file{INCAR}} with two tags on one line: the default was used instead.
-\item \textbf{\file{OUTCAR}:} the stress had the opposite sign, and the starting point was listed twice.
+\item \textbf{\file{OUTCAR}, \file{OSZICAR}:} the stress had the opposite sign, and the starting point was listed twice. A relaxation that stopped at \incar{NSW} was called finished, and \texttt{d E} was always 0.
 \end{itemize}
 
 % ═════════════════════════════════════════════════════════════════════════════
@@ -1258,14 +1290,14 @@ if __name__ == "__main__":
 \chapter{\texttt{INCAR} tags}\label{app:incar}
 
 \begin{table}[H]\centering\small
-\caption{All tags that \cmd{vasp-grace} reads. Every other tag is ignored.}\label{tab:incar}
+\caption{All tags that \cmd{vasp-grace} reads. The program lists all other tags as not used.}\label{tab:incar}
 \begin{tabularx}{\linewidth}{@{}llX@{}}\toprule
 Tag & Default & Meaning \\\midrule
 \incar{GRACE_MODEL} & \mdl{GRACE-2L-OAM} & name or path of the model (Section~\ref{sec:load}) \\
 \incar{IBRION} & \texttt{-1} & \texttt{-1} single point, \texttt{0} MD, \texttt{1} relaxation with LBFGS, \texttt{2} relaxation with FIRE, \texttt{5} or \texttt{6} phonons; \texttt{7} and \texttt{8} stop with an error \\
 \incar{NSW} & \texttt{0} & largest number of steps; \texttt{0} is a single point \\
 \incar{ISIF} & \texttt{3} & which parts may change (Table~\ref{tab:md}); with phonons, 3 or more adds the elastic constants \\
-\incar{EDIFFG} & \texttt{-0.01} & relaxation stops when all forces are below this value, in eV/\AA. A positive value is replaced by 0.05~eV/\AA \\
+\incar{EDIFFG} & \texttt{-0.01} & relaxation stops when all forces are below this value, in eV/\AA. A positive value, an energy in VASP, is replaced by 0.05~eV/\AA \\
 \incar{POTIM} & \texttt{1.0} / \texttt{0.015} & MD: time step in fs. Phonons: displacement in \AA, used if between 0 and 0.2 \\
 \incar{TEBEG} & \texttt{300} & temperature in K \\
 \incar{MDALGO} & \texttt{0} & thermostat (Table~\ref{tab:md}) \\
@@ -1299,7 +1331,7 @@ File & Content \\\midrule\endfirsthead\toprule File & Content \\\midrule\endhead
 \file{phonon_gamma.dat} & vibrations at the zone centre: eV, THz, cm$^{-1}$ \\
 \file{phonon_band.png}, \file{phonon_dos.dat} & phonon bands; density of states \\
 \file{force_constants.npy} & force constants, for Python \\
-\file{ELASTIC_Cij_GPa.dat} & elastic constants in GPa; \file{ELASTIC_fit_info.txt} tells how well the fit worked \\\midrule
+\file{ELASTIC_Cij_GPa.dat} & elastic constants in GPa; \file{ELASTIC_fit_info.txt}: noise and stability \\\midrule
 \multicolumn{2}{@{}l}{Trust and training} \\
 \file{check_report.txt} & each check with its value, limit and result \\
 \file{uncertainty_log.dat} & uncertainty of each structure \\
@@ -1384,6 +1416,9 @@ Phonon angular momentum & $\hbar$ \\\bottomrule
 \bibitem{boyle} L.~Boyle, J.~Y.~Khoo, K.~Smith, \href{https://doi.org/10.1103/PhysRevLett.116.015503}{Phys.\ Rev.\ Lett.\ \textbf{116}, 015503 (2016)}. Choreographic crystals.
 \bibitem{pyrite} Chen et al., \href{https://doi.org/10.3390/min12030332}{Minerals \textbf{12}, 332 (2022)}. Raman lines of pyrite.
 \bibitem{jaeger} H.~Jaeger, H.~Haas, \href{https://doi.org/10.1126/science.1091277}{Science \textbf{304}, 78 (2004)}. Reservoir computing.
+\bibitem{allenli} P.~B.~Allen, Y.~Li, \href{https://arxiv.org/abs/1412.3099}{arXiv:1412.3099 (2014)}. Conductivity of the Lennard-Jones liquid.
+\bibitem{viscardy} S.~Viscardy, J.~Servantie, P.~Gaspard, \href{https://arxiv.org/abs/cond-mat/0701254}{arXiv:cond-mat/0701254 (2007)}. The same by an independent method.
+\bibitem{gerlich} D.~Gerlich, P.~Andersson, J.\ Phys.\ C \textbf{15}, 5211 (1982). Conductivity of CsI, experiment.
 \end{thebibliography}
 The full list, with the sources of the measured values, is in the \href{https://github.com/Asif-Iqbal-Bhatti/vasp-grace-tensorpotential/blob/main/docs/guide/references.md}{online references}.
 

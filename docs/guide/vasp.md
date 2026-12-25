@@ -34,7 +34,7 @@ Which INCAR tags work, and how to check a model before a long run.
 | `PHON_DOS` | `0` | `> 0` writes the phonon DOS; mesh from `QPOINTS`/`KPOINTS` if present |
 | `PHON_NEDOS`, `PHON_SIGMA` | `1000`, `0.001` | DOS grid points and smearing |
 
-For phonons, give the unit cell: `vasp-grace` repeats the `POSCAR` 3×3×3 itself. Finished displacements are kept in `phonon/` and used again only for the same crystal, model and settings. Elastic constants are fitted with [jochym/Elastic](https://github.com/jochym/Elastic) and written to `ELASTIC_Cij_GPa.dat`, `ELASTIC_Bij_GPa.dat` and `ELASTIC_fit_info.txt`.
+For phonons, give the unit cell: `vasp-grace` repeats the `POSCAR` 3×3×3 itself. Finished displacements are kept in `phonon/` and used again only for the same crystal, model and settings. Elastic constants come from the stress at strains of ±0.5 %, for any crystal class and orientation of the cell. All 21 are written to `ELASTIC_Cij_GPa.dat`, along x, y, z of the `POSCAR`; `ELASTIC_fit_info.txt` tells the noise and whether the crystal is stable.
 
 </details>
 

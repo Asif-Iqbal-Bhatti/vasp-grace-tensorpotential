@@ -307,11 +307,14 @@ class MuellerPlatheNEMD:
                 f.write(f"Energy drift          : {drift * 1000:.3f} meV/atom\n")
             if kappa:
                 f.write(f"κ (W/mK)              : {kappa:.4f} ± {kappa * error / slope:.4f}\n")
+                f.write(f"This is the value for a cell of {self.Lz:.0f} Å. In a crystal it grows with the length:\n"
+                        "repeat it for longer cells and extrapolate 1/κ against 1/L. The error is the noise only.\n")
             else:
                 f.write("κ                     : no result, the slope is not larger than twice its error\n")
         print("Wrote kappa_summary.txt")
         if kappa:
             print(f"\nThermal conductivity κ = {kappa:.4f} ± {kappa * error / slope:.4f} W/mK")
+            print(f"This is the value for a cell of {self.Lz:.0f} Å: repeat it for longer cells and extrapolate.")
         else:
             print("\nNo conductivity: the temperature slope is not larger than twice its error.")
             print("Run longer, or exchange velocities more often (--swap_interval).")

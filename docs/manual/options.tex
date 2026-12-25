@@ -130,7 +130,7 @@
 \texttt{--steps} & \texttt{200000} & Total MD steps. \\
 \texttt{--equil\_\allowbreak frac} & \texttt{0.4} & Fraction of steps for equilibration. \\
 \texttt{--timestep} & \texttt{1.0} & MD timestep in fs. \\
-\texttt{--nslabs} & \texttt{20} & Number of slabs. \\
+\texttt{--nslabs} & \texttt{20} & Number of slabs, even. \\
 \texttt{--swap\_\allowbreak interval} & \texttt{20} & Steps between swaps. \\
 \end{options}
 \begin{options}{grace-light}
@@ -205,7 +205,7 @@
 \begin{options}{grace-phonon-berry}
 \texttt{--poscar} & \texttt{POSCAR} & Unit cell POSCAR. \\
 \texttt{--model} & \texttt{GRACE-2L-OAM} & GRACE model. \\
-\texttt{--path} & \texttt{GXG} & k-path string (closed BZ path for Zak). \\
+\texttt{--path} & \texttt{GXG} & Line for the Zak phase: from the first special point through the second one until the zone closes. \\
 \texttt{--nkpts} & \texttt{200} & k-points along path. \\
 \texttt{--supercell} \textit{Nx Ny Nz} & \texttt{3 3 3} & Phonon supercell. \\
 \texttt{--delta} & \texttt{0.015} & Displacement amplitude in \AA{}. \\
