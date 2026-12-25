@@ -613,7 +613,7 @@ With \texttt{ISIF} ${\ge}\,3$ the phonon run is followed by the elastic constant
 
 \section{Compared with VASP}
 \begin{itemize}
-\item \textbf{Stress.} The line \texttt{in kB} in \file{OUTCAR} has the sign and order of VASP: a compressed crystal shows positive values. For the silicon cell of Chapter~\ref{ch:start}, compressed from 5.45 to 5.40~\AA, the first step gives $+26.4$~kB. The release 2.3.0 of 24~December 2026 and older ones print the opposite sign.
+\item \textbf{Stress.} The line \texttt{in kB} in \file{OUTCAR} has the sign and order of VASP: a compressed crystal shows positive values. For the silicon cell of Chapter~\ref{ch:start}, compressed from 5.45 to 5.40~\AA, the first step gives $+26.4$~kB. Copies downloaded before 25~December 2026 print the opposite sign.
 \item \textbf{\texttt{POTCAR}.} If there is none, a placeholder with the element names is written for programs that look for one. It cannot be used for a VASP run.
 \item \textbf{Energies.} \texttt{F} and \texttt{E0} are the same number, because there are no electrons to smear. Do not compare them with energies from VASP or from another GRACE model.
 \item \textbf{One tag per line.} A line such as \texttt{NSW = 100 ; ISIF = 2} cannot be read, and the default is used without a message.
