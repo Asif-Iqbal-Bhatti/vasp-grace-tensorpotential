@@ -227,7 +227,7 @@ def compute_betti_curves_gudhi(positions, r_values):
     intervals = {d: st.persistence_intervals_in_dimension(d) for d in range(3)}
 
     def count_alive(dim, r):
-        r2 = r ** 2   # Alpha complex uses squared radius
+        r2 = (r / 2) ** 2   # gudhi: squared radius of balls that touch at distance r
         cnt = 0
         for b, d in intervals[dim]:
             if b <= r2 and (d > r2 or np.isinf(d)):
@@ -238,13 +238,32 @@ def compute_betti_curves_gudhi(positions, r_values):
     beta1 = np.array([count_alive(1, r) for r in r_values])
     beta2 = np.array([count_alive(2, r) for r in r_values])
 
-    # Persistence pairs for output (convert squared radius → distance)
+    # Persistence pairs for output (squared radius → distance between atoms)
     all_pairs = []
     for d in range(3):
         for b, death in intervals[d]:
-            all_pairs.append((np.sqrt(b), np.sqrt(death) if not np.isinf(death) else np.inf, d))
+            all_pairs.append((2 * np.sqrt(b), 2 * np.sqrt(death) if not np.isinf(death) else np.inf, d))
 
     return beta0, beta1, beta2, all_pairs
+
+
+def compute_betti_curves_rips(D, r_values):
+    """
+    Full persistent homology from the distances alone, so that they can be the shortest
+    ones in a periodic cell. Rips complex: three atoms within r of each other close a
+    triangle, four close a tetrahedron.
+    """
+    import gudhi
+
+    print("Using gudhi RipsComplex for full persistent homology of the periodic cell...")
+    st = gudhi.RipsComplex(distance_matrix=D, max_edge_length=float(r_values[-1])).create_simplex_tree(max_dimension=1)
+    st.collapse_edges(nb_iterations=5)          # same homology with far fewer edges
+    st.expansion(3)
+    st.compute_persistence()
+    pairs = [(b, death, dim) for dim in range(3) for b, death in st.persistence_intervals_in_dimension(dim)]
+    curves = [np.array([sum(b <= r < death for b, death, k in pairs if k == dim) for r in r_values])
+              for dim in range(3)]
+    return (*curves, pairs)
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -411,12 +430,17 @@ def main():
 
         if args.pbc:
             cell = np.array(atoms.get_cell())
+            width = min(1 / np.linalg.norm(np.linalg.inv(cell), axis=0))
+            if args.rmax > width / 2:
+                print(f"Warning: beyond r = {width / 2:.2f} Å (half the cell) neighbours are missing. "
+                      "Use a larger cell or a smaller --rmax.")
             D = pbc_distance_matrix(pos, cell)
         else:
             D = cdist(pos, pos)
 
         if USE_GUDHI:
-            b0, b1, b2, pairs = compute_betti_curves_gudhi(pos, r_values)
+            b0, b1, b2, pairs = (compute_betti_curves_rips(D, r_values) if args.pbc
+                                 else compute_betti_curves_gudhi(pos, r_values))
             pers_pairs = pairs
         else:
             b0, b1, b2, pairs, infinite = compute_betti_curves_scipy(D, r_values)
@@ -425,7 +449,8 @@ def main():
         return b0, b1, b2, pers_pairs, (pairs if not USE_GUDHI else None), \
                (infinite if not USE_GUDHI else None), len(pos)
 
-    method = "gudhi (AlphaComplex)" if USE_GUDHI else "scipy (union-find + graph)"
+    method = (f"gudhi ({'periodic RipsComplex' if args.pbc else 'AlphaComplex'})" if USE_GUDHI
+              else "scipy (union-find + graph)")
 
     if args.xdatcar:
         # Trajectory mode: average Betti curves
@@ -442,7 +467,7 @@ def main():
             print(f"Frame {f + 1}/{len(traj)}")
             b0, b1, b2, pp, sc_pairs, sc_inf, n_atoms = analyse_atoms(atoms, f"frame {f}")
             b0_sum += b0; b1_sum += b1; b2_sum += b2
-            last_pairs, last_inf = sc_pairs, sc_inf
+            last_pairs, last_inf = pp, sc_inf
 
         b0 = (b0_sum / len(traj)).astype(float)
         b1 = (b1_sum / len(traj)).astype(float)

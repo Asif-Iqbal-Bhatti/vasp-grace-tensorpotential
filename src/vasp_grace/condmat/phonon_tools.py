@@ -112,18 +112,14 @@ def have_phonopy():
 def phonopy_phonons(atoms, calc, supercell=(3, 3, 3), delta=0.01, save="phonopy_params.yaml",
                     space_group=True):
     """
-    Space-group-symmetrized force constants for `atoms` (the primitive cell)
+    Space-group-symmetrized force constants for the cell `atoms`, primitive or not,
     with forces from `calc`. Writes phonopy_params.yaml for reuse in phonopy.
     space_group=False skips the last symmetrization: much faster for large supercells
     and enough for thermodynamics, but not for exact degeneracies.
     """
     from ase import Atoms
-    from phonopy import Phonopy
-    from phonopy.structure.atoms import PhonopyAtoms
 
-    unit = PhonopyAtoms(symbols=atoms.get_chemical_symbols(), cell=atoms.cell.array,
-                        scaled_positions=atoms.get_scaled_positions())
-    phonon = Phonopy(unit, supercell_matrix=np.diag(supercell))
+    phonon = _phonopy_for(atoms, supercell)
     phonon.generate_displacements(distance=delta)
     forces = []
     for sc in phonon.supercells_with_displacements:
@@ -168,11 +164,13 @@ def relax_under_load(atoms, calc, pressure_GPa=0.0, mask=None, fmax=1e-4, steps=
 # ──────────────────────────────────────────────────────────────────────────────
 
 def _phonopy_for(prim, supercell):
+    """Phonopy object whose wave vectors and bands belong to the cell `prim` as it is. By
+    default phonopy goes over to the primitive cell, with other wave vectors and fewer bands."""
     from phonopy import Phonopy
     from phonopy.structure.atoms import PhonopyAtoms
     unit = PhonopyAtoms(symbols=prim.get_chemical_symbols(), cell=prim.cell.array,
                         scaled_positions=prim.get_scaled_positions())
-    return Phonopy(unit, supercell_matrix=np.diag(supercell))
+    return Phonopy(unit, supercell_matrix=np.diag(supercell), primitive_matrix=np.eye(3))
 
 
 def _ase_supercell(phonon):
@@ -354,6 +352,22 @@ def bands_and_vectors(ph, qs):
     """Frequencies (nq, nb) in THz and eigenvectors (nq, nb, 3N), band-major rows."""
     nus, vecs = zip(*(eigensystem(ph, q) for q in qs))
     return np.array(nus), np.transpose(np.array(vecs), (0, 2, 1))
+
+
+def band_groups(nus, links, tol_THz=0.02):
+    """
+    Bands that touch, or that change places between neighbouring points, have no phase
+    of their own, only as a group. nus: (points, bands) in THz; links: overlap matrices
+    <u_m(k)|u_n(k')> of neighbouring points. Returns lists of consecutive bands.
+    """
+    nb = nus.shape[1]
+    joined = (nus[:, 1:] - nus[:, :-1]).min(axis=0) < tol_THz       # band n with band n + 1
+    mixing = np.max([np.abs(m) ** 2 for m in links], axis=0)
+    for m in range(nb):
+        for n in range(m + 1, nb):
+            if max(mixing[m, n], mixing[n, m]) > 0.25:
+                joined[m:n] = True
+    return [list(g) for g in np.split(np.arange(nb), np.flatnonzero(~joined) + 1)]
 
 
 # ──────────────────────────────────────────────────────────────────────────────

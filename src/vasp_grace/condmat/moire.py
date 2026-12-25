@@ -29,8 +29,9 @@ Stacking analysis
 After building (and optionally relaxing) the bilayer, we map each atom in the
 top layer to its local stacking configuration relative to the bottom layer:
     AA  — directly above (high energy, unstable)
-    AB  — Bernal stacking (honeycomb: most stable)
-    SP  — saddle point
+    AB  — AB or BA, Bernal stacking (honeycomb: most stable)
+    SP  — saddle point between two AB regions
+Each atom gets the label of the closest one.
 
 Usage
 -----
@@ -225,20 +226,12 @@ def build_bilayer(mono, M, theta_deg, gap, vacuum=15.0, lattice="hex"):
 # ──────────────────────────────────────────────────────────────────────────────
 
 def relax_bilayer(bilayer, calc, fmax=0.05, steps=300):
-    """Relax the bilayer with GRACE, keeping z-cell fixed."""
+    """Relax all atoms of both layers with GRACE in the fixed cell."""
     from ase.optimize import FIRE
-    from ase.constraints import FixedPlane
 
     bilayer.calc = calc
-
-    # Fix x,y of bottom layer (prevent rigid drift)
-    n_bottom = len(bilayer) // 2
-    constraints = [FixedPlane(i, [0, 0, 1]) for i in range(n_bottom)]
-    bilayer.set_constraint(constraints)
-
-    opt = FIRE(bilayer, logfile="moire_relax.log")
-    opt.run(fmax=fmax, steps=steps)
-    bilayer.set_constraint()
+    if not FIRE(bilayer, logfile="moire_relax.log").run(fmax=fmax, steps=steps):
+        print(f"Warning: the relaxation did not reach {fmax} eV/Å in {steps} steps.")
     return bilayer
 
 
@@ -246,37 +239,36 @@ def relax_bilayer(bilayer, calc, fmax=0.05, steps=300):
 # Stacking analysis
 # ──────────────────────────────────────────────────────────────────────────────
 
-def analyse_stacking(bilayer, n_bottom, a_lattice):
+def analyse_stacking(bilayer, n_bottom, mono_cell):
     """
-    For each top-layer atom, find the nearest bottom-layer atom and the
-    lateral displacement vector. Classify as AA, AB, or SP based on
-    |displacement| relative to the lattice constant.
+    Local stacking at each top-layer atom. The shift of the top layer there is the
+    distance to the same atom of the monolayer cell in the bottom layer. The label is
+    the closest of the stackings of high symmetry:
+        AA  no shift
+        AB  shift to the centre of a triangle of the lattice (AB or BA), or of a square
+        SP  shift by half a lattice vector (saddle point between two AB regions)
 
     Returns list of (x, y, label) for each top-layer atom.
     """
-    pos = bilayer.positions
-    bot_pos = pos[:n_bottom]
-    top_pos = pos[n_bottom:]
+    a = np.asarray(mono_cell)[:2, :2]
+    square = abs(a[0] @ a[1]) < 0.2 * (a[0] @ a[0])
+    if a[0] @ a[1] > 0 and not square:
+        a = np.array([a[0], a[1] - a[0]])                   # vectors at 120°
+    named = [("AA", (0, 0)), ("SP", (0.5, 0)), ("SP", (0, 0.5))]
+    named += [("AB", (0.5, 0.5))] if square else [("SP", (0.5, 0.5)), ("AB", (1/3, 2/3)), ("AB", (2/3, 1/3))]
 
-    cell = np.array(bilayer.cell)
-
+    pos, cell = bilayer.positions[:, :2], bilayer.cell.array[:2, :2]
+    n_mono = round(n_bottom * abs(np.linalg.det(a)) / abs(np.linalg.det(cell)))
+    kind = np.arange(n_bottom) % n_mono                     # both layers repeat the monolayer cell
+    images = np.array(list(np.ndindex(3, 3))) - 1
     stacking = []
-    for tp in top_pos:
-        dv = tp[None, :2] - bot_pos[:, :2]
-        frac = dv @ np.linalg.inv(cell[:2, :2])         # minimum image in xy
-        dv = (frac - np.round(frac)) @ cell[:2, :2]
-        d = np.linalg.norm(dv, axis=1)
-        d_min = d.min()
-
-        # Classify
-        if d_min < 0.15 * a_lattice:
-            label = "AA"
-        elif d_min < 0.65 * a_lattice:
-            label = "AB"
-        else:
-            label = "SP"
-
-        stacking.append((tp[0], tp[1], label))
+    for i, r in enumerate(pos[n_bottom:]):
+        shift = r - pos[:n_bottom][kind == kind[i]]
+        frac = shift @ np.linalg.inv(cell)                  # minimum image in xy
+        shift = (frac - np.round(frac)) @ cell
+        shift = shift[np.argmin(np.linalg.norm(shift, axis=1))] @ np.linalg.inv(a)
+        away = [np.linalg.norm(((shift - p) - np.round(shift - p) + images) @ a, axis=1).min() for _, p in named]
+        stacking.append((r[0], r[1], named[int(np.argmin(away))][0]))
 
     return stacking
 
@@ -413,7 +405,7 @@ def main():
     write("POSCAR_moire", bilayer, format="vasp")
     print("Wrote POSCAR_moire")
 
-    stacking = analyse_stacking(bilayer, n_bottom, a_lattice)
+    stacking = analyse_stacking(bilayer, n_bottom, cell)
     write_stacking_map(stacking)
     plot_stacking_map(stacking, np.array(bilayer.cell), theta_deg)
     write_moire_info(args.m, args.n, theta_deg, N_cell, L_ratio,

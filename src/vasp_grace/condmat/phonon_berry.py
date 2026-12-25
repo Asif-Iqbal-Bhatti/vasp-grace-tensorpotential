@@ -2,27 +2,23 @@
 """
 phonon_berry.py
 
-Phonon Zak phase and Berry curvature for 1D k-paths with GRACE MLIP.
+Phonon Zak phase and Berry curvature with GRACE MLIP.
 
-Computes the Zak phase (Berry phase along a full Brillouin zone path) for
-each phonon band, providing a Z₂ topological invariant for phononic systems.
+Computes the Zak phase (Berry phase along a straight line that crosses the whole
+Brillouin zone) for each phonon band or group of touching bands.
 
 Physics background
 ------------------
-The Zak phase for band n along a closed path in reciprocal space:
+The Zak phase along a line from k₀ to its equivalent point k₀ + G:
 
-    γₙ = -Im[ ln ∏_{j=0}^{N-1} ⟨uₙ(kⱼ) | uₙ(kⱼ₊₁)⟩ ]
+    γ = -Im ln ∏ⱼ det ⟨u(kⱼ) | u(kⱼ₊₁)⟩
 
-where |uₙ(k)⟩ is the periodic part of the Bloch-like phonon eigenvector.
-For a 1D BZ path (Γ → X → Γ or Γ → Γ across the BZ):
-    γ = 0  → trivial (even winding)
-    γ = π  → topological (odd winding, band inversion present)
-
-Physical meaning:
-    - Phonon Zak phase classifies the topological character of each branch
-    - γ = π signals a phononic analogue of a topological insulator band
-    - Band-resolved Zak phases can reveal polarization, charge pumping,
-      and phononic edge states in finite systems
+where the columns of u(k) are the phonon eigenvectors of a group of bands. Bands that
+touch along the line, such as the three acoustic bands at Γ, only have a phase together.
+If the crystal has an inversion centre and positions are measured from it, γ is 0 or π.
+From another inversion centre of the same crystal 0 and π can change places, so only
+differences between bands, or between two crystals, have a meaning: where γ changes from
+0 to π between two crystals, a boundary between them can hold a vibration in the gap.
 
 This module also computes the Berry curvature Ωₙ(k) on a kx-ky plane with the
 lattice plaquette method (gauge invariant), which sums to the plane's Chern
@@ -32,7 +28,7 @@ between them (see grace-topo-phonons --search for the nodes themselves).
 
 Usage
 -----
-    # Zak phase for all bands along Γ-X-Γ path
+    # Zak phase of all bands along the line from Γ through X to the next Γ
     grace-phonon-berry --poscar POSCAR --model GRACE-2L-OAM
 
     # Custom path and resolution
@@ -68,11 +64,11 @@ from ase.io import read
 
 try:
     from ..calculator import load_calculator
-    from .phonon_tools import (ase_phonons, bands_and_vectors, eigensystem, plaquette_flux_map,
-                               have_phonopy, phonopy_phonons)
+    from .phonon_tools import (ase_phonons, band_groups, chern_on_torus, eigensystem,
+                               plaquette_flux_map, have_phonopy, phonopy_phonons)
 except ImportError:  # run as a plain script; needs vasp_grace installed
     from vasp_grace.calculator import load_calculator
-    from vasp_grace.condmat.phonon_tools import (ase_phonons, bands_and_vectors, eigensystem,
+    from vasp_grace.condmat.phonon_tools import (ase_phonons, band_groups, chern_on_torus, eigensystem,
                                                  plaquette_flux_map, have_phonopy,
                                                  phonopy_phonons)
 
@@ -88,65 +84,80 @@ def build_phonon_object(atoms, calc, supercell=(3, 3, 3), delta=0.015):
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# BZ path builder
+# Line through the Brillouin zone
 # ──────────────────────────────────────────────────────────────────────────────
 
 def build_bz_path(atoms, path_str, n_kpts):
     """
-    Build a k-path for Zak phase calculation.
-    The path should close the BZ (e.g. 'GXG' for 1D).
+    Straight line for the Zak phase, from the first special point through the second one
+    until it reaches an equivalent of the first ('GXG': Γ, X, next Γ). Going back the
+    same way would undo the phase and always give zero.
 
-    Returns q_pts (N, 3) and the bandpath object.
+    Returns q_pts (n_kpts, 3) without the end point, and the reciprocal lattice vector
+    between start and end.
     """
-    path = atoms.cell.bandpath(path_str, npoints=n_kpts)
-    return path.kpts, path
+    points = atoms.cell.bandpath(path_str, npoints=0).kpts
+    if len(points) < 2 or np.allclose(points[0], points[1]):
+        raise ValueError(f"--path {path_str}: two different special points are needed")
+    start, step = points[0], points[1] - points[0]
+    for n in range(1, 13):
+        if np.allclose(n * step, np.round(n * step), atol=1e-6):
+            break
+    else:
+        raise ValueError(f"--path {path_str}: this line does not come back to an equivalent point")
+    G = np.round(n * step)
+    return start + np.arange(n_kpts)[:, None] / n_kpts * G, G
 
 
-def get_eigenvectors(ph, q_pts):
-    """
-    Compute phonon eigenvectors at all q_pts.
-    Returns omega (N, n_modes) in THz and orthonormal u (N, n_modes, n_modes).
-    """
-    print(f"Computing phonon eigenvectors at {len(q_pts)} k-points...")
-    # THz frequencies and orthonormal eigenvectors of the dynamical matrix
-    return bands_and_vectors(ph, q_pts)
+def inversion_centre(atoms, symprec=1e-3):
+    """Fractional coordinates of an inversion centre of the crystal, or None."""
+    import spglib
+    sym = spglib.get_symmetry((atoms.cell.array, atoms.get_scaled_positions(), atoms.numbers), symprec=symprec)
+    for R, t in zip(sym["rotations"], sym["translations"]):
+        if np.array_equal(R, -np.eye(3, dtype=int)):
+            return t / 2
+    return None
 
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Zak phase
 # ──────────────────────────────────────────────────────────────────────────────
 
-def compute_zak_phases(u_kn):
+def compute_zak_phases(ph, q_pts, G, positions, origin=(0.0, 0.0, 0.0)):
     """
-    Compute Zak phase for each phonon band via Wilson loop along the k-path.
+    Zak phase of every band along the closed line q_pts -> q_pts[0] + G (Wilson loop)
 
-    γₙ = -Im[ ln ∏_{j=0}^{N-2} ⟨uₙ(kⱼ) | uₙ(kⱼ₊₁)⟩ ]
+        γ = -Im ln ∏_j det ⟨u(k_j)|u(k_j+1)⟩
 
-    The path must be closed (first and last k-point are equivalent under a
-    reciprocal lattice vector, e.g. Γ→X→Γ or Γ→Γ traversing the BZ).
+    with the atomic positions, measured from `origin`, in the phase of the eigenvectors.
+    With the origin on an inversion centre γ is 0 or π. Bands that touch along the line
+    form a group; det runs over the group and each of its bands is given the phase of
+    the whole group.
 
-    Parameters
-    ----------
-    u_kn : (N_kpts, n_modes, n_modes)  eigenvectors
-
-    Returns
-    -------
-    zak : (n_modes,)  Zak phase in radians  ∈ (-π, π]
+    positions: fractional coordinates of the atoms.
+    Returns nus (points, bands) in THz, zak (bands,) in (-π, π], groups (lists of bands).
     """
-    n_kpts, n_modes = u_kn.shape[0], u_kn.shape[1]
-    zak = np.zeros(n_modes)
+    print(f"Computing phonon eigenvectors at {len(q_pts)} k-points...")
+    nus, vecs = zip(*(eigensystem(ph, q) for q in q_pts))
+    # D(q) is periodic, so the end point has exactly the eigenvectors of the start
+    qs, vecs = np.vstack([q_pts, q_pts[0] + G]), list(vecs) + [vecs[0]]
+    r = np.repeat(np.asarray(positions) - np.asarray(origin), 3, axis=0)
+    u = [np.exp(-2j * np.pi * (r @ q))[:, None] * v for q, v in zip(qs, vecs)]
+    links = [a.conj().T @ b for a, b in zip(u[:-1], u[1:])]
+    nus = np.array(nus)
+    groups = band_groups(nus, links)
+    zak = np.zeros(nus.shape[1])
+    for g in groups:
+        loop = 1.0 + 0j
+        for m in links:
+            d = np.linalg.det(m[np.ix_(g, g)])
+            loop *= d / abs(d) if abs(d) > 1e-12 else 1.0
+        zak[g] = -np.angle(loop)
+    return nus, zak, groups
 
-    for band in range(n_modes):
-        product = 1.0 + 0j
-        for k in range(n_kpts - 1):
-            uk  = u_kn[k,     band, :]
-            uk1 = u_kn[k + 1, band, :]
-            overlap = np.vdot(uk, uk1)   # ⟨uk|uk1⟩
-            if abs(overlap) > 1e-12:
-                product *= overlap / abs(overlap)
-        zak[band] = -np.imag(np.log(product))
 
-    return zak
+def band_label(g):
+    return f"{g[0]}" if len(g) == 1 else f"{g[0]}-{g[-1]}"
 
 
 def classify_zak(gamma):
@@ -181,55 +192,52 @@ def build_2d_kmesh(atoms, nkx, nky, kz=0.0):
 
 def compute_berry_curvature_2d(ph, atoms, nkx, nky, dk=None):
     """
-    Berry curvature Ωₙ(k) on a periodic kx-ky mesh (reduced coordinates).
+    Berry curvature Ωₙ(k) on a periodic kx-ky mesh (reduced coordinates), and Chern numbers.
 
     Uses lattice plaquette fluxes (Fukui–Hatsugai–Suzuki): the flux through each
     mesh cell comes from overlaps of neighbouring eigenvectors, so it does not
     depend on their arbitrary phases, and the sum over the mesh gives integer
-    Chern numbers. Ω is the flux divided by the cell area, so that
-    compute_chern_numbers() recovers the flux sum. `dk` is no longer used.
+    Chern numbers. Ω is the flux divided by the cell area. `dk` is no longer used.
+
+    Bands that touch somewhere on the plane have a Chern number only together.
 
     Returns
     -------
     Omega : (n_modes, nkx, nky) Berry curvature
+    chern : (n_modes,) Chern number of the group of each band
+    groups : lists of bands
     """
     q, KX, KY = build_2d_kmesh(atoms, nkx, nky)
     print(f"Computing Berry curvature on {nkx}×{nky} k-mesh (lattice plaquette method)...")
-    vecs = [eigensystem(ph, qi)[1] for qi in q]
+    nus, vecs = zip(*(eigensystem(ph, qi) for qi in q))
     grid = [[vecs[ix * nky + iy] for iy in range(nky)] for ix in range(nkx)]
+    links = [grid[i][j].conj().T @ grid[a % nkx][b % nky]
+             for i in range(nkx) for j in range(nky) for a, b in ((i + 1, j), (i, j + 1))]
+    groups = band_groups(np.array(nus), links)
     n_modes = vecs[0].shape[1]
-    area = (1.0 / nkx) * (1.0 / nky)
-    return np.array([plaquette_flux_map(grid, band) / area for band in range(n_modes)])
-
-
-def compute_chern_numbers(Omega, nkx, nky):
-    """
-    Chern number = (1/2π) ∫∫_BZ Ωₙ(k) dkx dky
-    Approximated by trapezoidal sum over the mesh.
-    """
-    dkx = 1.0 / nkx
-    dky = 1.0 / nky
-    n_modes = Omega.shape[0]
     chern = np.zeros(n_modes)
-    for band in range(n_modes):
-        chern[band] = np.sum(Omega[band]) * dkx * dky / (2 * np.pi)
-    return chern
+    for g in groups:
+        chern[g] = chern_on_torus(grid, g)
+    area = (1.0 / nkx) * (1.0 / nky)
+    return np.array([plaquette_flux_map(grid, band) / area for band in range(n_modes)]), chern, groups
 
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Output
 # ──────────────────────────────────────────────────────────────────────────────
 
-def write_zak(zak, filename="phonon_zak.dat"):
+def write_zak(zak, groups, filename="phonon_zak.dat"):
     with open(filename, "w") as f:
-        f.write(f"{'#band':>6}  {'zak(rad)':>12}  {'zak(deg)':>12}  {'class':>30}\n")
-        for n, g in enumerate(zak):
-            cls = classify_zak(g)
-            f.write(f"{n:6d}  {g:12.6f}  {np.degrees(g):12.4f}  {cls:>30}\n")
+        f.write("# Bands that touch along the line share one phase: the phase of the whole group\n")
+        f.write(f"{'#band':>6}  {'zak(rad)':>12}  {'zak(deg)':>12}  {'group':>8}  {'class':>30}\n")
+        for group in groups:
+            for n in group:
+                f.write(f"{n:6d}  {zak[n]:12.6f}  {np.degrees(zak[n]):12.4f}  {band_label(group):>8}  "
+                        f"{classify_zak(zak[n]):>30}\n")
     print(f"Wrote {filename}")
 
 
-def plot_zak(zak, omega_at_gamma, filename="phonon_zak.png"):
+def plot_zak(zak, omega_at_start, filename="phonon_zak.png"):
     """Bar chart: Zak phase per band, colour-coded by trivial/topological."""
     n_modes = len(zak)
     colors = []
@@ -253,13 +261,13 @@ def plot_zak(zak, omega_at_gamma, filename="phonon_zak.png"):
     ax.set_title("Phonon Zak phases")
     ax.legend(fontsize=8)
 
-    # Frequency at Γ vs Zak phase scatter
+    # Frequency at the start of the line vs Zak phase scatter
     ax2 = axes[1]
-    sc = ax2.scatter(np.degrees(zak), omega_at_gamma, c=np.degrees(zak),
+    sc = ax2.scatter(np.degrees(zak), omega_at_start, c=np.degrees(zak),
                      cmap="RdBu_r", vmin=-190, vmax=190, s=30)
     plt.colorbar(sc, ax=ax2, label="Zak phase (°)")
     ax2.set_xlabel("Zak phase (°)")
-    ax2.set_ylabel("Frequency at Γ (THz)")
+    ax2.set_ylabel("Frequency at the start (THz)")
     ax2.set_title("Frequency vs Zak phase")
 
     fig.tight_layout()
@@ -282,11 +290,13 @@ def write_curvature(Omega, nkx, nky, filename="phonon_berry_curv.dat"):
     print(f"Wrote {filename}")
 
 
-def write_chern(chern, filename="phonon_chern.dat"):
+def write_chern(chern, groups, filename="phonon_chern.dat"):
     with open(filename, "w") as f:
-        f.write(f"{'#band':>6}  {'Chern':>12}  {'Chern_int':>12}\n")
-        for n, c in enumerate(chern):
-            f.write(f"{n:6d}  {c:12.6f}  {int(round(c)):12d}\n")
+        f.write("# Bands that touch on the plane share one Chern number: that of the whole group\n")
+        f.write(f"{'#band':>6}  {'Chern':>12}  {'Chern_int':>12}  {'group':>8}\n")
+        for group in groups:
+            for n in group:
+                f.write(f"{n:6d}  {chern[n]:12.6f}  {int(round(chern[n])):12d}  {band_label(group):>8}\n")
     print(f"Wrote {filename}")
 
 
@@ -322,21 +332,26 @@ def plot_chern(Omega, chern, nkx, nky, n_bands_show=6, filename="phonon_chern.pn
     print(f"Wrote {filename}")
 
 
-def write_summary(zak, chern, n_modes, n_imaginary, filename="phonon_berry_summary.txt"):
-    n_topo = sum(1 for g in zak if abs(abs(g) % (2*np.pi) - np.pi) < 0.3)
+def write_summary(zak, groups, line, origin, chern, chern_groups, n_imaginary, filename="phonon_berry_summary.txt"):
+    n_topo = sum(1 for g in groups if abs(abs(zak[g[0]]) - np.pi) < 0.3)
     with open(filename, "w") as f:
         f.write("Phonon Berry phase / Zak phase summary\n")
         f.write("=" * 42 + "\n")
-        f.write(f"Total phonon modes     : {n_modes}\n")
-        f.write(f"Imaginary modes        : {n_imaginary}\n")
-        f.write(f"Topological bands (γ≈π): {n_topo}\n")
+        f.write(f"Line                   : {line}\n")
+        if origin is None:
+            f.write("Inversion centre       : none, so a phase can have any value\n")
+        else:
+            f.write(f"Inversion centre       : {np.round(origin, 4).tolist()} (phases are measured from here;\n"
+                    "                         from another centre 0 and π can change places)\n")
+        f.write(f"Phonon bands           : {len(zak)}, in {len(groups)} separate groups\n")
+        f.write(f"Unstable modes         : {n_imaginary}\n")
+        f.write(f"Groups with γ≈π        : {n_topo}\n")
         if chern is not None:
-            n_nontriv = sum(1 for c in chern if abs(round(c)) != 0)
-            f.write(f"Non-zero Chern bands   : {n_nontriv}\n")
-        f.write("\nBand-resolved Zak phases:\n")
-        f.write(f"  {'band':>5}  {'γ (°)':>10}  {'class':>30}\n")
-        for n, g in enumerate(zak):
-            f.write(f"  {n:5d}  {np.degrees(g):10.2f}  {classify_zak(g):>30}\n")
+            f.write(f"Groups with Chern ≠ 0  : {sum(1 for g in chern_groups if round(chern[g[0]]) != 0)}\n")
+        f.write("\nZak phases:\n")
+        f.write(f"  {'bands':>8}  {'γ (°)':>10}  {'class':>30}\n")
+        for g in groups:
+            f.write(f"  {band_label(g):>8}  {np.degrees(zak[g[0]]):10.2f}  {classify_zak(zak[g[0]]):>30}\n")
     print(f"Wrote {filename}")
 
 
@@ -351,7 +366,8 @@ def main():
     parser.add_argument("--poscar",    default="POSCAR",       help="Unit cell POSCAR.")
     parser.add_argument("--model",     default="GRACE-2L-OAM", help="GRACE model.")
     parser.add_argument("--path",      default="GXG",
-                        help="k-path string (default: GXG — closed BZ path for Zak).")
+                        help="Line for the Zak phase: from the first special point through the second one until "
+                             "the zone closes (default: GXG).")
     parser.add_argument("--nkpts",     type=int, default=200,
                         help="k-points along path (default: 200).")
     parser.add_argument("--supercell", type=int, nargs=3, default=[3, 3, 3],
@@ -385,48 +401,38 @@ def main():
     print(f"Force constants: {fc}")
 
     # ── Zak phase ──────────────────────────────────────────────────────────────
-    q_pts, bandpath = build_bz_path(atoms, args.path, args.nkpts)
-    omega, u_kn = get_eigenvectors(ph, q_pts)
+    q_pts, G = build_bz_path(atoms, args.path, args.nkpts)
+    origin = inversion_centre(atoms)
+    omega, zak, groups = compute_zak_phases(ph, q_pts, G, atoms.get_scaled_positions(),
+                                            origin if origin is not None else np.zeros(3))
+    n_imaginary = int(np.sum(omega < -0.05))        # around zero is rounding of the acoustic modes
+    line = f"{np.round(q_pts[0], 4).tolist()} to {np.round(q_pts[0] + G, 4).tolist()} (reciprocal cell)"
+    print(f"Modes: {omega.shape[1]}  |  Unstable: {n_imaginary}")
+    print(f"Line: {line}")
+    print("Inversion centre: " + ("none, a phase can have any value" if origin is None
+                                  else str(np.round(origin, 4).tolist())))
 
-    n_imaginary = int(np.sum(omega < 0))
-    n_modes     = omega.shape[1]
-    print(f"Modes: {n_modes}  |  Imaginary: {n_imaginary}")
+    print(f"\n{'Bands':>8}  {'Zak (°)':>10}  {'Classification':>30}")
+    print("-" * 52)
+    for g in groups:
+        print(f"{band_label(g):>8}  {np.degrees(zak[g[0]]):10.2f}  {classify_zak(zak[g[0]]):>30}")
 
-    if u_kn is None:
-        print("Cannot compute Zak phases without eigenvectors. Exiting.")
-        sys.exit(1)
-
-    print(f"\nComputing Zak phases for {n_modes} bands...")
-    zak = compute_zak_phases(u_kn)
-
-    # Print summary table
-    print(f"\n{'Band':>5}  {'Zak (°)':>10}  {'Classification':>30}")
-    print("-" * 50)
-    for n, g in enumerate(zak):
-        print(f"{n:5d}  {np.degrees(g):10.2f}  {classify_zak(g):>30}")
-
-    # Frequencies at Γ for scatter plot
-    gamma_idx = np.argmin(np.linalg.norm(q_pts, axis=1))
-    omega_gamma = omega[gamma_idx]
-
-    write_zak(zak)
-    plot_zak(zak, omega_gamma)
+    write_zak(zak, groups)
+    plot_zak(zak, omega[0])
 
     # ── Berry curvature (optional) ─────────────────────────────────────────────
-    chern = None
+    chern = chern_groups = None
     if args.curvature:
         print(f"\nComputing Berry curvature on {args.nkx}×{args.nky} mesh...")
-        Omega = compute_berry_curvature_2d(ph, atoms, args.nkx, args.nky, dk=args.dk)
-        if Omega is not None:
-            chern = compute_chern_numbers(Omega, args.nkx, args.nky)
-            print("\nChern numbers (rounded):")
-            for n, c in enumerate(chern):
-                print(f"  Band {n:3d}: C = {c:.4f}  ≈  {int(round(c))}")
-            write_curvature(Omega, args.nkx, args.nky)
-            write_chern(chern)
-            plot_chern(Omega, chern, args.nkx, args.nky)
+        Omega, chern, chern_groups = compute_berry_curvature_2d(ph, atoms, args.nkx, args.nky)
+        print("\nChern numbers (zero for every group while the forces keep time reversal):")
+        for g in chern_groups:
+            print(f"  Bands {band_label(g):>8}: C = {chern[g[0]]:.4f}")
+        write_curvature(Omega, args.nkx, args.nky)
+        write_chern(chern, chern_groups)
+        plot_chern(Omega, chern, args.nkx, args.nky)
 
-    write_summary(zak, chern, n_modes, n_imaginary)
+    write_summary(zak, groups, line, origin, chern, chern_groups, n_imaginary)
 
 
 if __name__ == "__main__":

@@ -118,86 +118,54 @@ def get_bands_and_modes(ph, atoms, path_str, n_kpts):
     # THz frequencies and orthonormal eigenvectors of the dynamical matrix
     omega_kn, u_kn = bands_and_vectors(ph, q_pts)
 
-    # Build x-axis from path
-    x_coords, special_x = _build_x_axis(path, q_pts, atoms)
-
-    return q_pts, omega_kn, u_kn, x_coords, special_x
-
-
-def _build_x_axis(path, q_pts, atoms):
-    """Build cumulative distance x-axis for band structure plot."""
-    rec = np.array(atoms.cell.reciprocal())
-    q_cart = q_pts @ rec
-    dq = np.linalg.norm(np.diff(q_cart, axis=0), axis=1)
-    x = np.concatenate([[0], np.cumsum(dq)])
-
-    # Special points from path
-    special_x = []
-    if hasattr(path, 'special_points') and path.special_points:
-        # Try to get high-symmetry labels from path object
-        try:
-            for label, kpt in path.special_points.items():
-                kpt_cart = np.array(kpt) @ rec
-                dists = np.linalg.norm(q_cart - kpt_cart[None, :], axis=1)
-                idx = np.argmin(dists)
-                special_x.append((x[idx], label))
-        except Exception:
-            pass
-
-    return x, special_x
+    x_coords, ticks, names = path.get_linear_kpoint_axis()
+    return q_pts, omega_kn, u_kn, x_coords, list(zip(ticks, names))
 
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Band crossing detection
 # ──────────────────────────────────────────────────────────────────────────────
 
-def detect_crossings(omega_kn, x_coords, tol_THz=0.1):
+def detect_crossings(omega_kn, x_coords, tol_THz=0.1, u_kn=None):
     """
-    Detect band crossings: adjacent bands approaching within `tol_THz` THz.
-
-    Two complementary criteria:
-    1. Near-degeneracy: |ω_n(k) - ω_{n+1}(k)| < tol
-    2. Band inversion: gap changes sign between adjacent k-points
+    Detect band crossings between neighbouring bands n and n + 1:
+    1. "degeneracy": they come within `tol_THz` at a point of the path
+    2. "inversion": they trade their vibrations between two points of the path, so
+       they cross there. Frequencies are sorted, so only the eigenvectors `u_kn`
+       show this. Points where the path jumps are left out.
 
     Returns list of dicts with keys: k_idx, x, band_lo, band_hi, gap, type
     """
     n_kpts, n_modes = omega_kn.shape
+    gaps = np.diff(omega_kn, axis=1)
     crossings = []
-    seen = set()
-
-    for k in range(1, n_kpts - 1):
+    for k in range(1, n_kpts):
+        traded = np.zeros(n_modes - 1, dtype=bool)
+        if u_kn is not None and x_coords[k] - x_coords[k - 1] > 1e-9:
+            same = np.abs(u_kn[k - 1].conj() @ u_kn[k].T) ** 2
+            traded = np.minimum(np.diag(same, 1), np.diag(same, -1)) > 0.5
         for n in range(n_modes - 1):
-            gap_k   = omega_kn[k,     n + 1] - omega_kn[k,     n]
-            gap_km1 = omega_kn[k - 1, n + 1] - omega_kn[k - 1, n]
-
-            # Near-degeneracy at this k
-            near_degen = abs(gap_k) < tol_THz
-
-            # Sign change in gap between k-1 and k (band inversion)
-            inversion = gap_k * gap_km1 < 0
-
-            if near_degen or inversion:
-                key = (k, n)
-                if key not in seen:
-                    seen.add(key)
-                    crossing_type = "inversion" if inversion else "degeneracy"
-                    crossings.append({
-                        "k_idx"   : k,
-                        "x"       : x_coords[k],
-                        "band_lo" : n,
-                        "band_hi" : n + 1,
-                        "gap"     : abs(gap_k),
-                        "type"    : crossing_type,
-                        "berry"   : None,     # filled later if --berry
-                    })
+            # vibrations of degenerate bands can be mixed at will: nothing to compare
+            inversion = traded[n] and min(gaps[k, n], gaps[k - 1, n]) > 1e-3
+            if inversion or (k < n_kpts - 1 and gaps[k, n] < tol_THz):
+                at = k - 1 if inversion and gaps[k - 1, n] < gaps[k, n] else k
+                crossings.append({
+                    "k_idx"   : at,
+                    "x"       : x_coords[at],
+                    "band_lo" : n,
+                    "band_hi" : n + 1,
+                    "gap"     : gaps[at, n],
+                    "type"    : "inversion" if inversion else "degeneracy",
+                    "berry"   : None,     # filled later if --berry
+                })
 
     # Remove duplicates (same crossing detected at multiple k shifts)
-    merged = _merge_nearby_crossings(crossings, x_coords)
-    return merged
+    return _merge_nearby_crossings(crossings, x_coords)
 
 
 def _merge_nearby_crossings(crossings, x_coords, merge_window=3):
-    """Merge crossings within `merge_window` k-points of each other."""
+    """Merge crossings within `merge_window` k-points of the previous one, so that a stretch
+    on which two bands stay together counts once."""
     if not crossings:
         return []
     merged, used = [], set()
@@ -207,11 +175,13 @@ def _merge_nearby_crossings(crossings, x_coords, merge_window=3):
         group = [c]
         for j, c2 in enumerate(crossings[i+1:], start=i+1):
             if j not in used and c2["band_lo"] == c["band_lo"]:
-                if abs(c2["k_idx"] - c["k_idx"]) <= merge_window:
+                if abs(c2["k_idx"] - group[-1]["k_idx"]) <= merge_window:
                     group.append(c2)
                     used.add(j)
-        # Keep the one with smallest gap
+        # Keep the one with smallest gap; it is an inversion if the bands trade places anywhere here
         best = min(group, key=lambda g: g["gap"])
+        if any(g["type"] == "inversion" for g in group):
+            best["type"] = "inversion"
         merged.append(best)
     return merged
 
@@ -508,7 +478,7 @@ def write_summary(crossings, n_modes, n_imaginary, filename="phonon_topo_summary
         f.write("Topological phonon analysis summary\n")
         f.write("=" * 40 + "\n")
         f.write(f"Total phonon modes      : {n_modes}\n")
-        f.write(f"Imaginary modes (< 0)   : {n_imaginary}\n")
+        f.write(f"Unstable modes          : {n_imaginary}  (below -0.05 THz, all points of the path)\n")
         f.write(f"Band crossings detected : {len(crossings)}\n")
         f.write(f"  - by band inversion   : {sum(1 for c in crossings if c['type']=='inversion')}\n")
         f.write(f"  - by near-degeneracy  : {sum(1 for c in crossings if c['type']=='degeneracy')}\n")
@@ -1163,11 +1133,11 @@ def main():
         ph, atoms, args.path, args.nkpts
     )
 
-    n_imaginary = int(np.sum(omega_kn < 0))
+    n_imaginary = int(np.sum(omega_kn < -0.05))        # around zero is rounding of the acoustic modes
     n_modes = omega_kn.shape[1]
-    print(f"Modes: {n_modes}  |  Imaginary: {n_imaginary}")
+    print(f"Modes: {n_modes}  |  Unstable: {n_imaginary}")
 
-    crossings = detect_crossings(omega_kn, x_coords, tol_THz=args.tol)
+    crossings = detect_crossings(omega_kn, x_coords, tol_THz=args.tol, u_kn=u_kn)
     print(f"Detected {len(crossings)} crossing(s) with threshold {args.tol} THz")
 
     # Optional Berry phase computation
