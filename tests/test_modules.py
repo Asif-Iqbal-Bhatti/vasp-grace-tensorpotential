@@ -1733,6 +1733,16 @@ os.chdir(tempfile.mkdtemp()); assert model_id("GRACE-2L-OAM") == "GRACE-2L-OAM" 
 os.makedirs("final_model/variables"); open("final_model/variables/data", "w").write("one"); a = model_id("final_model"); assert a == model_id("final_model")
 os.utime("final_model/variables/data", ns=(1, 1)); b = model_id("final_model"); assert a != b                 # trained again, same path
 open("c.json", "w").write("{}"); c = model_id("c.json"); open("c.json", "w").write("{ }"); assert c != model_id("c.json")
+# The same through load_calculator, with stand-ins for tensorpotential: a standard model that is downloaded again keeps its name
+import sys, types
+from vasp_grace import calculator
+tp, fm = types.ModuleType("tensorpotential.calculator"), types.ModuleType("tensorpotential.calculator.foundation_models")
+tp.TPCalculator = fm.grace_fm = lambda name: types.SimpleNamespace(); fm.get_or_download_model = lambda name: "cache/" + name
+sys.modules.update({"tensorpotential": types.ModuleType("tensorpotential"), "tensorpotential.calculator": tp, "tensorpotential.calculator.foundation_models": fm})
+for name in "AB": os.makedirs("cache/" + name); open("cache/" + name + "/saved_model.pb", "w").write("one")
+ident = lambda name: calculator.load_calculator(name, verbose=False).model_id
+old = ident("A"); assert old == ident("A") != ident("B") and ident("final_model") == ident("final_model") != old
+open("cache/A/saved_model.pb", "w").write("newer"); assert ident("A") != old
 print("OK")
 """
 rc, out = run([PYTHON, "-W", "ignore", "-c", model_check])

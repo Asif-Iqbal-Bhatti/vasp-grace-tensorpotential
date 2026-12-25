@@ -10,9 +10,11 @@ such as GRACE-2L-OAM (loaded with grace_fm). Either can be followed by
 GRACE-3L-OMAT-large+calibration.json.
 """
 
+import contextlib
 import ctypes
 import glob
 import importlib.util
+import io
 import os
 
 os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
@@ -56,8 +58,8 @@ def available_models():
 
 def model_id(model_identifier):
     """
-    What identifies a model: its name and, for files on disk, their sizes and times,
-    because a model that is trained again can have the same path.
+    What identifies a model on disk: its path, and the sizes and times of its files,
+    because a model that is trained or downloaded again can have the same path.
     """
     paths = [model_identifier]
     if os.path.isdir(model_identifier):
@@ -79,20 +81,24 @@ def load_calculator(model_identifier=DEFAULT_MODEL, verbose=True, uq=False):
         name, path = model_identifier.split("+", 1)
         if not os.path.exists(path):
             raise FileNotFoundError(f"calibration file {path} not found")
-        calc = load_calibration(path, load_calculator(name, verbose, uq), name)
-        calc.model_id = model_id(name) + "+" + model_id(path)
+        base = load_calculator(name, verbose, uq)
+        calc = load_calibration(path, base, name)
+        calc.model_id = base.model_id + "+" + model_id(path)
         return calc
     if os.path.exists(model_identifier):
         from tensorpotential.calculator import TPCalculator
         if verbose:
             print(f"Loading custom GRACE model from path: {model_identifier}")
         calc = TPCalculator(model_identifier)
+        files = model_identifier
     else:
-        from tensorpotential.calculator.foundation_models import grace_fm
+        from tensorpotential.calculator.foundation_models import get_or_download_model, grace_fm
         if verbose:
             print(f"Loading GRACE foundation model: {model_identifier}")
         calc = grace_fm(model_identifier)
-    calc.model_id = model_id(model_identifier)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            files = get_or_download_model(model_identifier)     # the folder that was just loaded
+    calc.model_id = model_id(files)
 
     if uq:
         enable_calm(calc, model_identifier)
