@@ -45,7 +45,7 @@ POSCAR + INCAR ──► vasp-grace ──► OUTCAR · CONTCAR · XDATCAR · EL
                                            grace-moire         twisted bilayers
 ```
 
-Outputs feed each other. For example, `vasp-grace` with `IBRION = 6, ISIF = 3` writes the elastic tensor that `grace-dislocation --method anisotropic --elastic ELASTIC_Cij_GPa.dat` reads.
+Outputs feed each other. For example, `vasp-grace` with `IBRION = 6, ISIF = 3` writes the elastic tensor that `grace-dislocation --elastic ELASTIC_Cij_GPa.dat` reads.
 
 ## Project layout and tests
 

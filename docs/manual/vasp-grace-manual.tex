@@ -357,7 +357,7 @@ Then type \cmd{vasp-grace}.
 \file{OSZICAR} has one line per step. The first and the last ones are:
 \begin{lstlisting}
       1 F= -1.08364520E+01 E0= -1.08364520E+01  d E = 0.00000000E+00
-     22 F= -1.08446952E+01 E0= -1.08446952E+01  d E = 0.00000000E+00
+     21 F= -1.08446952E+01 E0= -1.08446952E+01  d E = 0.00000000E+00
 \end{lstlisting}
 The relaxed cell is in \file{CONTCAR}. Its lattice constant is 5.447~\AA, 0.3~\% above the measured 5.431~\AA.
 
@@ -417,7 +417,7 @@ TEBEG  = 600
 \file{XDATCAR} holds the positions of every step. \cmd{grace-diffusion}, \cmd{grace-lihopping}, \cmd{grace-topology} and \cmd{grace-active-learning} read it.
 
 \begin{warnbox}
-Set \texttt{ISIF = 2} for MD. The default, 3, lets the cell change, but \file{XDATCAR} keeps only the first cell. Tools that read it would then see wrong structures.
+Set \texttt{ISIF = 2} for MD. The default, 3, lets the cell change. \cmd{grace-diffusion} needs a fixed cell and gives a warning if it changes.
 \end{warnbox}
 
 % ═════════════════════════════════════════════════════════════════════════════
@@ -554,7 +554,7 @@ Both are done by ASE. vasp-grace attaches an observer, \fn{VaspWriterObserver}, 
   \draw[go] (q)--node[lab]{yes}(end);
   \draw[go] (q.south) -- ++(0,-5mm) -| node[lab,pos=.25]{no} ([xshift=-7mm]move.west) -- (move.west);
 \end{tikzpicture}
-\caption[The loop of a relaxation or an MD run]{The loop of a relaxation or an MD run. The starting point is written twice, as steps 1 and 2.}
+\caption[The loop of a relaxation or an MD run]{The loop of a relaxation or an MD run. Step 1 is the starting point.}
 \label{fig:loop}
 \end{figure}
 
@@ -604,19 +604,17 @@ $\delta$ is 0.015~\AA, or \incar{POTIM} if that lies between 0 and 0.2. Give the
 \label{fig:phonon}
 \end{figure}
 
-\begin{warnbox}
-Start every phonon run in a new folder. Finished displacements in \file{phonon/} are read again, even if they belong to another crystal.
-\end{warnbox}
+The forces of finished displacements are kept in \file{phonon/} and used again only for the same crystal, model and displacement. An interrupted run continues where it stopped.
 
 \section{Elastic constants}
 With \texttt{ISIF} ${\ge}\,3$ the phonon run is followed by the elastic constants. The \texttt{elastic} package strains the cell in the ways its symmetry requires, in five steps of up to 0.33~\% (0.33$^\circ$ for angles). The atoms relax in every strained cell, and $\sigma_i=\sum_j C_{ij}\,\varepsilon_j$ is solved by least squares. The program warns if the stress of the starting cell is above 1~GPa. The result, \file{ELASTIC_Cij_GPa.dat}, is also the input of \cmd{grace-dislocation}.
 
 \section{Compared with VASP}
 \begin{itemize}
-\item \textbf{Stress.} The line \texttt{in kB} in \file{OUTCAR} has the sign and order of VASP: a compressed crystal shows positive values. For the silicon cell of Chapter~\ref{ch:start}, compressed from 5.45 to 5.40~\AA, the first step gives $+26.4$~kB. Copies downloaded before 25~December 2026 print the opposite sign.
+\item \textbf{Stress.} The line \texttt{in kB} in \file{OUTCAR} has the sign and order of VASP: a compressed crystal shows positive values. For the silicon cell of Chapter~\ref{ch:start}, compressed from 5.45 to 5.40~\AA, the first step gives $+26.4$~kB. Older copies print the opposite sign (Section~\ref{sec:repeat}).
 \item \textbf{\texttt{POTCAR}.} If there is none, a placeholder with the element names is written for programs that look for one. It cannot be used for a VASP run.
 \item \textbf{Energies.} \texttt{F} and \texttt{E0} are the same number, because there are no electrons to smear. Do not compare them with energies from VASP or from another GRACE model.
-\item \textbf{One tag per line.} A line such as \texttt{NSW = 100 ; ISIF = 2} cannot be read, and the default is used without a message.
+\item \textbf{\texttt{INCAR}.} Several tags on one line are separated by \texttt{;} as in VASP. If a value cannot be read, the program prints a warning and uses the default. Tags that it does not know are ignored.
 \end{itemize}
 
 % ═════════════════════════════════════════════════════════════════════════════
@@ -803,7 +801,7 @@ grace-lihopping --arrhenius --temps 600 800 1000 \
 \facts{a trajectory, and a \file{POSCAR} with the ideal sites}{\file{hop_events.dat}, \file{hop_statistics.dat}, \file{hop_network.dat}; with \opt{--arrhenius} also \file{arrhenius.dat}, \file{arrhenius.png}}{none}{\module{lihopping.py}}{grace-lihopping}
 \flow{XDATCAR\\POSCAR}{nearest site of each ion in each frame}{detect_hops}{rates and mean stay at each site}{compute_statistics}{which sites are connected}{compute_hop_network}{hop\_events.dat\\hop\_statistics.dat\\hop\_network.dat}
 
-\runin{Method} A jump counts only if the ion stays at the new site for at least \opt{--min_sojourn} frames. This removes ions that only shake across the border between two sites.
+\runin{Method} A jump counts only if the ion stays at the new site for at least \opt{--min_sojourn} frames. This removes ions that only shake across the border between two sites. The sites move with the cell if it changes.
 
 \runin{Limits} The sites are fixed. If the framework itself changes, use \cmd{grace-diffusion}.
 
@@ -853,16 +851,14 @@ grace-kappa --poscar POSCAR --temperature 300 --steps 200000
 \begin{lstlisting}
 grace-dislocation --poscar POSCAR --type screw --burgers 2.8 --relax
 grace-dislocation --poscar POSCAR --type edge --burgers 2.8 \
-                  --method anisotropic --elastic ELASTIC_Cij_GPa.dat
+                  --elastic ELASTIC_Cij_GPa.dat          # anisotropic
 \end{lstlisting}
 \facts{\file{POSCAR}, already repeated to the size you need; for the anisotropic field also \file{ELASTIC_Cij_GPa.dat} from \cmd{vasp-grace}}{\file{POSCAR_dislocation}, \file{dislocation_info.txt}}{only with \opt{--relax}}{\module{dislocation.py}}{grace-dislocation}
 \flow{POSCAR}{directions of the line and the slip plane}{miller_to_cartesian}{shift the atoms}{DislocationBuilder}{relax, if asked}{load_calculator}{POSCAR\_\\dislocation}
 
 \runin{Method} \texttt{isotropic} uses the formulas for a uniform solid; a screw dislocation gives $u_z=\frac{b}{2\pi}\arctan(y/x)$. \texttt{anisotropic} solves the elastic problem with all constants (Stroh). By default two dislocations of opposite sign are built, so that the cell stays periodic; \opt{--single} builds one.
 
-\begin{warnbox}
-The elastic constants are used only if \texttt{--method anisotropic} and \texttt{--elastic} are both given. With \texttt{--elastic} alone the field is isotropic, without a message.
-\end{warnbox}
+The field is anisotropic if you give \opt{--elastic}, and isotropic otherwise.
 
 % ─────────────────────────────────────────────────────────────────────────────
 \tool{grace-moire}{Build twisted layers}{Puts two copies of a layer on top of each other with a twist, in a cell that is exactly periodic.}
@@ -1183,6 +1179,20 @@ Command & Check \\\midrule
 
 \runin{What helps} \cmd{grace-calibrate} for vibrations and density if measured values exist, \cmd{grace-finetune} if you have DFT data, and an \texttt{fp64} model for phonons.
 
+\needspace{22\baselineskip}
+\section{Older results to repeat}\label{sec:repeat}
+These errors were corrected on 25~December 2026. Repeat such results if they come from a copy that you downloaded earlier:
+
+\begin{itemize}
+\item \textbf{\cmd{grace-lihopping}:} many jumps were missed, so rates are too low, and activation energies can be wrong.
+\item \textbf{\cmd{grace-kappa}:} all conductivities. The run was at about half the temperature, and in compounds energy was not conserved.
+\item \textbf{Phonons:} a second crystal in the same folder got the frequencies of the first one. Some triclinic cells had wrong frequencies at $\Gamma$.
+\item \textbf{MD with \texttt{ISIF = 3}:} \file{XDATCAR} had the first cell only, so other tools read wrong structures.
+\item \textbf{\cmd{grace-dislocation}} with \opt{--elastic} but without \opt{--method}: the field was isotropic.
+\item \textbf{\file{INCAR}} with two tags on one line: the default was used instead.
+\item \textbf{\file{OUTCAR}:} the stress had the opposite sign, and the starting point was listed twice.
+\end{itemize}
+
 % ═════════════════════════════════════════════════════════════════════════════
 \chapter{Troubleshooting}\label{ch:trouble}
 
@@ -1190,11 +1200,9 @@ Command & Check \\\midrule
 \caption{Common problems.}\label{tab:trouble}
 \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{4.4cm}>{\raggedright\arraybackslash}p{5.1cm}>{\raggedright\arraybackslash}X@{}}\toprule
 You see & Reason & What to do \\\midrule
-A tag in the \file{INCAR} has no effect & two tags on one line, or a tag that is not in Table~\ref{tab:incar} & one tag per line; compare with the table \\
+A tag in the \file{INCAR} has no effect & a value that cannot be read, or a tag that is not in Table~\ref{tab:incar} & look for a warning in the output; compare with the table \\
 A single point instead of a relaxation & \texttt{NSW} or \texttt{IBRION} is missing & set both \\
-The frequencies belong to another crystal & \file{phonon/} is left over from an earlier run & new folder \\
 Vibrations below zero in a stable crystal & not relaxed well, supercell too small, or rounding & relax with \texttt{EDIFFG = -0.001}; larger supercell; an \texttt{fp64} model \\
-Strange structures from an MD run in a tool & the cell changed (\texttt{ISIF = 3}) & repeat the run with \texttt{ISIF = 2} \\
 The MD run blows up & time step too long & \cmd{grace-check} with your \opt{--timestep} and \opt{--temperature} \\
 The model cannot be downloaded & no internet on the compute node & \texttt{grace\_models download} on the login node \\
 Out of memory on the graphics card & cell or batch too large & smaller cell, a \texttt{1L} or \texttt{FS} model; for training a smaller \opt{--batch} \\
@@ -1286,7 +1294,7 @@ File & Content \\\midrule\endfirsthead\toprule File & Content \\\midrule\endhead
 \file{OUTCAR} & energy, positions, forces and stress of every step \\
 \file{OSZICAR} & one line per step: energy, for MD also the temperature \\
 \file{CONTCAR} & the latest structure \\
-\file{XDATCAR} & positions of every step, with the first cell only \\
+\file{XDATCAR} & positions of every step; the cell is repeated when it has changed \\
 \file{grace_opt.log}, \file{grace_opt.traj} & log and trajectory of a relaxation, in the format of ASE \\
 \file{phonon_gamma.dat} & vibrations at the zone centre: eV, THz, cm$^{-1}$ \\
 \file{phonon_band.png}, \file{phonon_dos.dat} & phonon bands; density of states \\
