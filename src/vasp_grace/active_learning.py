@@ -165,13 +165,14 @@ def _unit(estimator):
 # Screening helpers
 # ──────────────────────────────────────────────
 
-def screen_structures(structures, committee, threshold, output_dir="flagged"):
+def screen_structures(structures, committee, threshold, output_dir="flagged", stride=1):
     """
     Evaluate uncertainty for each structure in `structures` with a CommitteeModel
     or CalmModel.
 
     Saves flagged structures (max_unc > threshold) to output_dir
-    and returns a list of result dicts for logging.
+    and returns a list of result dicts for logging. `stride` turns the position in the
+    list into the number of the frame in the file (counted from 0).
     """
     os.makedirs(output_dir, exist_ok=True)
     results = []
@@ -188,7 +189,7 @@ def screen_structures(structures, committee, threshold, output_dir="flagged"):
             flagged_count += 1
 
         results.append({
-            "index": idx,
+            "index": idx * stride,
             "mean_energy": metrics["mean_energy"],
             "std_energy": metrics["std_energy"],
             "max_unc": metrics["max_unc"],
@@ -331,7 +332,8 @@ def main():
     # Screen
     print(f"Screening {len(structures)} structure(s) — "
           f"threshold = {threshold}{_unit(estimator)}\n")
-    results = screen_structures(structures, estimator, threshold, args.output_dir)
+    results = screen_structures(structures, estimator, threshold, args.output_dir,
+                                stride=args.stride if args.xdatcar else 1)
     write_uncertainty_log(results, args.log, label=estimator.label, unit=estimator.unit)
 
     # Optional per-atom map for the first structure

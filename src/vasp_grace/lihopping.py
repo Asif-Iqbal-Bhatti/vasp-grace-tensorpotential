@@ -105,6 +105,7 @@ def detect_hops(trajectory, ref_atoms, species, min_sojourn=2):
     Returns
     -------
     events : list of dicts with keys: frame, atom_id, from_site, to_site, distance
+             (distance between the two sites, Å)
     all_assignments : (n_frames, n_mobile) int array of site assignments
     ref_mob_pos : (n_sites, 3) reference positions of mobile species
     """
@@ -123,15 +124,13 @@ def detect_hops(trajectory, ref_atoms, species, min_sojourn=2):
 
     # Compute site assignments for every frame
     all_assign = np.zeros((n_frames, n_mobile), dtype=int)
-    all_dists  = np.zeros((n_frames, n_mobile))
 
     for f, atoms in enumerate(trajectory):
         sym = np.array(atoms.get_chemical_symbols())
         # fractional and wrapped: neither a changing cell nor a long way through the crystal hides the site
         pos = atoms.get_scaled_positions(wrap=True)[sym == species] @ cell
-        ids, dists = assign_sites(pos, ref_mob_pos, cell)
+        ids, _ = assign_sites(pos, ref_mob_pos, cell)
         all_assign[f] = ids
-        all_dists[f]  = dists
         if (f + 1) % 500 == 0:
             print(f"  processed frame {f+1}/{n_frames}")
 
@@ -150,7 +149,7 @@ def detect_hops(trajectory, ref_atoms, species, min_sojourn=2):
                     "atom_id"  : atom,
                     "from_site": int(site),
                     "to_site"  : int(a[start]),
-                    "distance" : float(all_dists[start, atom]),
+                    "distance" : float(mic_distance(ref_mob_pos[site], ref_mob_pos[a[start]], cell)),
                 })
                 site = a[start]
 
@@ -364,6 +363,8 @@ def main():
 
     net = compute_hop_network(events, n_sites)
 
+    for e in events:
+        e["frame"] *= args.stride           # number of the frame in the file, counted from 0
     write_hop_events(events)
     write_hop_statistics(hop_count, hop_rate, res_time, ref_mob_pos)
     write_hop_network(net)

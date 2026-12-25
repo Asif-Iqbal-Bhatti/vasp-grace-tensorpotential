@@ -37,7 +37,7 @@ Outputs
 -------
     temperature_profile.dat   T(z) averaged over production phase
     kappa_convergence.dat     κ(t) running estimate during production
-    kappa_summary.txt         final κ, gradient, flux, fit quality
+    kappa_summary.txt         final κ with error, slope, flux, fit quality, energy drift
     temperature_profile.png   plot of T(z) with linear fit
 """
 
@@ -84,10 +84,12 @@ class MuellerPlatheNEMD:
 
         self.atoms.calc = calc
 
-        # Cell geometry
-        cell = np.array(atoms.get_cell())
-        self.Lz = cell[2, 2]           # length along z (assumes orthorhombic)
-        self.A  = cell[0, 0] * cell[1, 1]  # cross-sectional area (Å²)
+        if n_slabs < 6 or n_slabs % 2:
+            raise ValueError(f"the number of slabs must be even and at least 6, not {n_slabs}")
+
+        # Slabs are parallel to a and b, whatever the angles of the cell
+        self.A  = np.linalg.norm(np.cross(atoms.cell[0], atoms.cell[1]))   # Å²
+        self.Lz = atoms.get_volume() / self.A                              # height of the cell, Å
 
         self.total_ke_transferred = 0.0   # eV
         self.n_swaps = 0
@@ -96,13 +98,14 @@ class MuellerPlatheNEMD:
         # Slab temperature accumulators (activated after equilibration)
         self.T_slab_sum  = np.zeros(n_slabs)
         self.T_slab_n    = np.zeros(n_slabs, dtype=int)
+        self.T_samples   = []           # one row of slab temperatures per record
         self.kappa_log   = []           # (step, kappa_estimate)
 
     # ── slab assignment ─────────────────────────────────────────────────────
 
     def _get_slab_ids(self):
-        z = self.atoms.positions[:, 2] % self.Lz
-        return (z / self.Lz * self.n_slabs).astype(int) % self.n_slabs
+        z = self.atoms.get_scaled_positions(wrap=True)[:, 2]
+        return (z * self.n_slabs).astype(int) % self.n_slabs
 
     # ── velocity exchange ────────────────────────────────────────────────────
 
@@ -177,6 +180,7 @@ class MuellerPlatheNEMD:
                 valid  = ~np.isnan(T_slab)
                 self.T_slab_sum[valid] += T_slab[valid]
                 self.T_slab_n[valid]   += 1
+                self.T_samples.append(T_slab)
 
                 # Running κ estimate
                 if self.total_ke_transferred > 0 and self.T_slab_n.min() > 2:
@@ -188,52 +192,57 @@ class MuellerPlatheNEMD:
 
     # ── thermal conductivity ─────────────────────────────────────────────────
 
+    def _gradient(self, T_mean):
+        """
+        Slopes dT/dz (K/Å) between the cold and the hot slab, on both sides of the hot
+        one, and R² of the two lines. The slabs where velocities are exchanged, and with
+        12 or more slabs also their neighbours, are not part of the lines.
+        """
+        half, skip = self.n_slabs // 2, 2 if self.n_slabs >= 12 else 1
+        z = (np.arange(self.n_slabs) + 0.5) / self.n_slabs * self.Lz
+        slopes, quality = [], []
+        for side in (np.arange(skip, half - skip + 1), np.arange(half + skip, self.n_slabs - skip + 1)):
+            side = side[~np.isnan(T_mean[side])]
+            if len(side) < 2:
+                return None, None
+            line = np.polyfit(z[side], T_mean[side], 1)
+            rest = np.sum((T_mean[side] - np.polyval(line, z[side])) ** 2)
+            spread = np.sum((T_mean[side] - T_mean[side].mean()) ** 2)
+            slopes.append(line[0])
+            quality.append(1 - rest / spread if spread > 0 else 0.0)
+        return slopes, quality
+
+    def _gradient_error(self, n_blocks=5):
+        """Standard error of the mean slope, from blocks of the production phase."""
+        blocks = np.array_split(np.array(self.T_samples), n_blocks) if len(self.T_samples) >= 2 * n_blocks else []
+        slopes = [self._gradient(np.nanmean(b, axis=0))[0] for b in blocks]
+        if not slopes or any(s is None for s in slopes):
+            return np.inf
+        return np.std([(lo - hi) / 2 for lo, hi in slopes], ddof=1) / np.sqrt(n_blocks)
+
+    def _heat_flux(self, elapsed_ps):
+        """W/m². Factor 2: heat flows to both sides of the hot slab."""
+        return self.total_ke_transferred * units._e / (2 * elapsed_ps * 1e-12 * self.A * 1e-20)
+
     def _estimate_kappa(self, elapsed_ps):
         """
         Estimate κ from current accumulated T_slab and total transferred energy.
         Returns κ in W/mK, or None if insufficient data.
         """
-        mask = self.T_slab_n > 0
-        if mask.sum() < 4:
+        T_mean = np.where(self.T_slab_n > 0, self.T_slab_sum / np.maximum(self.T_slab_n, 1), np.nan)
+        slopes, _ = self._gradient(T_mean)
+        if slopes is None:
             return None
-
-        T_mean = np.where(mask, self.T_slab_sum / np.maximum(self.T_slab_n, 1), np.nan)
-        z_centers = (np.arange(self.n_slabs) + 0.5) / self.n_slabs * self.Lz
-
-        valid = ~np.isnan(T_mean)
-        if valid.sum() < 4:
+        dT_dz = (slopes[0] - slopes[1]) / 2         # K/Å; heat flows from hot to cold, so this is positive
+        if dT_dz <= 0:
             return None
+        return self._heat_flux(elapsed_ps) / (dT_dz * 1e10)      # W/mK
 
-        # Fit dT/dz to two halves separately (periodic: hot at L/2, cold at 0 and L)
-        half = self.n_slabs // 2
-        # Lower half: z ∈ [0, L/2] — gradient should be positive (cold→hot)
-        z_lo, T_lo = z_centers[:half][valid[:half]], T_mean[:half][valid[:half]]
-        # Upper half: z ∈ [L/2, L] — gradient should be negative (hot→cold)
-        z_hi, T_hi = z_centers[half:][valid[half:]], T_mean[half:][valid[half:]]
-
-        if len(z_lo) < 2 or len(z_hi) < 2:
-            return None
-
-        grad_lo = np.polyfit(z_lo, T_lo, 1)[0]   # K/Å
-        grad_hi = np.polyfit(z_hi, T_hi, 1)[0]   # K/Å
-        dT_dz   = 0.5 * (abs(grad_lo) + abs(grad_hi))   # K/Å
-
-        if dT_dz < 1e-6:
-            return None
-
-        # Heat flux J (eV/Å²/ps) — factor 2 for bidirectional flow
-        t_total_ps = elapsed_ps
-        J_eV = self.total_ke_transferred / (2 * t_total_ps * self.A)  # eV/Å²/ps
-
-        # Convert: eV/Å²/ps → W/m²  (1 eV/Å²/ps = 1.602e-19 / (1e-10)^2 / 1e-12 W/m²)
-        J_Wm2 = J_eV * 1.602e-19 / (1e-10 ** 2) / 1e-12   # W/m²
-        grad_Km = dT_dz * 1e10                              # K/Å → K/m
-
-        kappa = J_Wm2 / grad_Km                             # W/mK
-        return kappa
-
-    def finalize(self, total_steps, timestep_fs):
-        """Compute final κ, write outputs. total_steps: steps of the production phase."""
+    def finalize(self, total_steps, timestep_fs, drift=None):
+        """
+        Compute final κ, write outputs. total_steps: steps of the production phase;
+        drift: change of the total energy during this phase, eV per atom.
+        """
         elapsed_ps = total_steps * timestep_fs * 1e-3
 
         mask   = self.T_slab_n > 0
@@ -257,8 +266,11 @@ class MuellerPlatheNEMD:
                     f.write(f"{step:10d}  {k:14.6f}\n")
             print("Wrote kappa_convergence.dat")
 
-        # Final κ
-        kappa = self._estimate_kappa(elapsed_ps)
+        # Final κ, only if the temperature difference is more than noise
+        slopes, quality = self._gradient(T_mean)
+        slope = (slopes[0] - slopes[1]) / 2 if slopes else np.nan
+        error = self._gradient_error()
+        kappa = self._estimate_kappa(elapsed_ps) if slope > 2 * error else None
 
         # Plot temperature profile
         valid = ~np.isnan(T_mean)
@@ -286,10 +298,23 @@ class MuellerPlatheNEMD:
             f.write(f"Production time       : {elapsed_ps:.3f} ps\n")
             f.write(f"Swaps performed       : {self.n_swaps}\n")
             f.write(f"Total ΔKE transferred : {self.total_ke_transferred:.6f} eV\n")
-            f.write(f"κ (W/mK)              : {kappa:.4f}\n" if kappa else "κ: insufficient data\n")
+            f.write(f"Heat flux             : {self._heat_flux(elapsed_ps):.4e} W/m²\n")
+            if slopes:
+                f.write(f"Slope, lower half     : {slopes[0]:.5f} K/Å   (R² = {quality[0]:.3f})\n")
+                f.write(f"Slope, upper half     : {slopes[1]:.5f} K/Å   (R² = {quality[1]:.3f})\n")
+                f.write(f"Mean slope            : {slope:.5f} ± {error:.5f} K/Å\n")
+            if drift is not None:
+                f.write(f"Energy drift          : {drift * 1000:.3f} meV/atom\n")
+            if kappa:
+                f.write(f"κ (W/mK)              : {kappa:.4f} ± {kappa * error / slope:.4f}\n")
+            else:
+                f.write("κ                     : no result, the slope is not larger than twice its error\n")
         print("Wrote kappa_summary.txt")
         if kappa:
-            print(f"\nThermal conductivity κ = {kappa:.4f} W/mK")
+            print(f"\nThermal conductivity κ = {kappa:.4f} ± {kappa * error / slope:.4f} W/mK")
+        else:
+            print("\nNo conductivity: the temperature slope is not larger than twice its error.")
+            print("Run longer, or exchange velocities more often (--swap_interval).")
         return kappa
 
 
@@ -307,9 +332,11 @@ def main():
     parser.add_argument("--steps",        type=int, default=200000,help="Total MD steps.")
     parser.add_argument("--equil_frac",   type=float, default=0.4, help="Fraction of steps for equilibration (default 0.4).")
     parser.add_argument("--timestep",     type=float, default=1.0, help="MD timestep in fs (default 1.0).")
-    parser.add_argument("--nslabs",       type=int, default=20,    help="Number of slabs (default 20).")
+    parser.add_argument("--nslabs",       type=int, default=20,    help="Number of slabs, even (default 20).")
     parser.add_argument("--swap_interval",type=int, default=20,    help="Steps between swaps (default 20).")
     args = parser.parse_args()
+    if args.nslabs < 6 or args.nslabs % 2:
+        parser.error("--nslabs must be even and at least 6")
 
     if not os.path.exists(args.poscar):
         print(f"Error: {args.poscar} not found."); sys.exit(1)
@@ -349,9 +376,11 @@ def main():
     md.attach(observer, interval=1)
 
     print("Running MD...")
-    md.run(args.steps)
+    md.run(equil_steps)
+    start = atoms.get_total_energy()
+    md.run(prod_steps)
 
-    nemd.finalize(prod_steps, args.timestep)
+    nemd.finalize(prod_steps, args.timestep, drift=(atoms.get_total_energy() - start) / len(atoms))
     write("CONTCAR_kappa", atoms, format="vasp")
     print("Final structure written to CONTCAR_kappa")
 

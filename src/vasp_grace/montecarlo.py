@@ -86,6 +86,21 @@ class MetropolisMC:
         self.swap_species = swap_species        # e.g. ["Li", "S"] or None
         self.rng = np.random.default_rng(seed)
 
+        # Atoms that Selective dynamics holds in all three directions are never chosen;
+        # set_positions keeps the rest of the constraints
+        trial = self.atoms.copy()
+        trial.set_positions(trial.positions + 0.1)
+        moves = np.abs(trial.positions - self.atoms.positions) > 1e-9
+        self.free = np.flatnonzero(moves.any(axis=1))
+        self.swappable = moves.all(axis=1)
+        if len(self.free) == 0:
+            raise ValueError("every atom is held fixed")
+        if swap_species is not None:
+            symbols = np.array(self.atoms.get_chemical_symbols())
+            if swap_species[0] == swap_species[1] or not all(
+                    np.any(self.swappable & (symbols == s)) for s in swap_species):
+                raise ValueError(f"no atoms to swap between {swap_species[0]} and {swap_species[1]}")
+
         self.energy = self.atoms.get_potential_energy()
         self.n_accept = 0
         self.n_reject = 0
@@ -95,7 +110,7 @@ class MetropolisMC:
 
     def _displacement_move(self):
         """Displace a random atom by a uniform random vector within max_disp."""
-        idx = self.rng.integers(len(self.atoms))
+        idx = self.rng.choice(self.free)
         delta = (self.rng.random(3) - 0.5) * 2 * self.max_disp
         return idx, delta, None
 
@@ -105,8 +120,8 @@ class MetropolisMC:
         Returns None if the species pair is not present.
         """
         symbols = np.array(self.atoms.get_chemical_symbols())
-        idx_a = np.where(symbols == self.swap_species[0])[0]
-        idx_b = np.where(symbols == self.swap_species[1])[0]
+        idx_a = np.where(self.swappable & (symbols == self.swap_species[0]))[0]
+        idx_b = np.where(self.swappable & (symbols == self.swap_species[1]))[0]
         if len(idx_a) == 0 or len(idx_b) == 0:
             return None
         a = self.rng.choice(idx_a)
@@ -119,7 +134,9 @@ class MetropolisMC:
         idx, delta, _ = self._displacement_move()
         old_pos = self.atoms.positions[idx].copy()
 
-        self.atoms.positions[idx] += delta
+        new_pos = self.atoms.positions.copy()
+        new_pos[idx] += delta
+        self.atoms.set_positions(new_pos)       # keeps the constraints
         new_energy = self.atoms.get_potential_energy()
         dE = new_energy - self.energy
 
