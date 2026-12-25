@@ -140,7 +140,7 @@ def rotation_matrix_2d(theta_deg):
 # CSL supercell matrix
 # ──────────────────────────────────────────────────────────────────────────────
 
-def build_csl_supercell_matrix_hex(m, n):
+def build_csl_supercell_matrix_hex(m, n, acute=False):
     """
     Return the 2×2 integer supercell matrix M such that the moiré supercell
     vectors are a_super = M @ a_prim.
@@ -150,6 +150,8 @@ def build_csl_supercell_matrix_hex(m, n):
              [n,  m+n]]
     This gives |det M| = m²+mn+n² = N_cell.
     """
+    if acute:       # lattice vectors at 60° instead of 120°
+        return np.array([[m, n], [-n, m + n]], dtype=int)
     return np.array([[m, -n], [n, m + n]], dtype=int)
 
 
@@ -179,7 +181,7 @@ def build_bilayer(mono, M, theta_deg, gap, vacuum=15.0, lattice="hex"):
     """
     Construct the twisted bilayer:
         1. Bottom layer: monolayer supercell (no rotation)
-        2. Top layer: same supercell, rotated by theta_deg around z-axis
+        2. Top layer: the monolayer turned by theta_deg, repeated to fill the same cell
         3. Top layer shifted up by `gap` Å along z
         4. Add vacuum along z
 
@@ -187,20 +189,18 @@ def build_bilayer(mono, M, theta_deg, gap, vacuum=15.0, lattice="hex"):
     """
     bottom = make_monolayer_supercell(mono, M)
 
-    # Rotate top layer
-    top = bottom.copy()
-    R = rotation_matrix_2d(theta_deg)
-
-    # Rotate positions around centroid (xy plane)
-    center = np.array([bottom.cell[0, 0] / 2, bottom.cell[1, 1] / 2, 0.0])
-    pos_top = top.positions - center
-    pos_top = pos_top @ R.T
-    pos_top += center
-
-    # Shift by gap
-    pos_top[:, 2] += gap
-
-    top.positions = pos_top
+    # The turned crystal fits the cell of the bottom layer for one sense of the rotation
+    for angle in (theta_deg, -theta_deg):
+        turned = mono.copy()
+        turned.rotate(angle, "z", rotate_cell=True)
+        M_top = bottom.cell.array[:2, :2] @ np.linalg.inv(turned.cell.array[:2, :2])
+        if np.allclose(M_top, np.round(M_top), atol=1e-3):
+            break
+    else:
+        raise ValueError(f"the turned layer does not fit the cell: is the monolayer a {lattice} lattice?")
+    top = make_monolayer_supercell(turned, np.round(M_top).astype(int))
+    top.set_cell(bottom.cell)
+    top.positions[:, 2] += gap
 
     # Combine
     bilayer = bottom + top
@@ -263,8 +263,8 @@ def analyse_stacking(bilayer, n_bottom, a_lattice):
     stacking = []
     for tp in top_pos:
         dv = tp[None, :2] - bot_pos[:, :2]
-        # Minimum image in xy (approximate, ignores non-orthorhombic)
-        dv -= np.round(dv / np.diag(cell[:2, :2])) * np.diag(cell[:2, :2])
+        frac = dv @ np.linalg.inv(cell[:2, :2])         # minimum image in xy
+        dv = (frac - np.round(frac)) @ cell[:2, :2]
         d = np.linalg.norm(dv, axis=1)
         d_min = d.min()
 
@@ -390,7 +390,7 @@ def main():
 
     if args.lattice == "hex":
         theta_deg, N_cell, L_ratio = csl_angle_hex(args.m, args.n)
-        M = build_csl_supercell_matrix_hex(args.m, args.n)
+        M = build_csl_supercell_matrix_hex(args.m, args.n, acute=mono.cell.angles()[2] < 90)
     else:
         theta_deg, N_cell, L_ratio = csl_angle_square(args.m, args.n)
         M = build_csl_supercell_matrix_square(args.m, args.n)

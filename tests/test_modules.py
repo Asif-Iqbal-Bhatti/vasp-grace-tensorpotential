@@ -356,6 +356,13 @@ record("hop detection -- growing cell gives no jumps, long way gives every jump"
        "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-400:])
 
 
+rc, out = run([PYTHON, "-W", "ignore", os.path.join(os.path.dirname(os.path.abspath(__file__)), "known_answers.py")])
+checks = [line for line in out.splitlines() if line.startswith(("right", "WRONG"))]
+for line in checks:
+    record(line[6:], "pass" if line.startswith("right") else "fail", line)
+record("known answers -- all seven checks ran", "pass" if rc == 0 and len(checks) == 7 else "fail", out[-400:])
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # 6. Syntax check — all modules
 # ──────────────────────────────────────────────────────────────────────────────

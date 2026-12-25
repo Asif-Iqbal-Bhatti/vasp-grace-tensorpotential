@@ -289,7 +289,7 @@ class IsotropicVolterra:
         elif disloc_type == "edge":
             return self.edge(xy, center)
         elif disloc_type == "mixed":
-            return self.screw(xy, center) + self.edge(xy, center)
+            return (self.screw(xy, center) + self.edge(xy, center)) / np.sqrt(2)     # 45°, length b
         else:
             raise ValueError(f"Unknown dislocation type: {disloc_type}")
 
@@ -323,7 +323,7 @@ class StrohAnisotropic:
         C_full = voigt_to_full(C_voigt_GPa)
         if rotation is not None:
             R = np.array(rotation)
-            C_full = rotate_elastic_tensor(C_full, R.T)  # R^T rotates crystal→dislocframe
+            C_full = rotate_elastic_tensor(C_full, R)    # rows of R: the new axes in the crystal frame
 
         Q, R, T = extract_QRT(C_full)
         self._setup_stroh(Q, R, T)

@@ -64,8 +64,8 @@ class CommitteeModel:
 
     Uncertainty metrics:
         std_energy    : std of total energies across committee (eV)
-        max_unc       : max per-atom force-magnitude std across committee (eV/Å)
-        mean_unc      : mean per-atom force-magnitude std across committee (eV/Å)
+        max_unc       : max per-atom std of the force vectors across committee (eV/Å)
+        mean_unc      : mean per-atom std of the force vectors across committee (eV/Å)
         per_atom_unc  : (natoms,) array of per-atom force uncertainty
     """
 
@@ -105,8 +105,8 @@ class CommitteeModel:
         std_energy = energies.std()
 
         mean_forces = forces_stack.mean(axis=0)          # (natoms, 3)
-        force_norms = np.linalg.norm(forces_stack, axis=2)  # (n, natoms)
-        per_atom_unc = force_norms.std(axis=0)           # (natoms,)
+        # Spread of the force vectors, so that models which disagree on the direction count too
+        per_atom_unc = np.sqrt(((forces_stack - mean_forces) ** 2).sum(axis=2).mean(axis=0))  # (natoms,)
 
         return {
             "mean_energy": mean_energy,
