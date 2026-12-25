@@ -573,7 +573,7 @@ MD & \texttt{ISIF} ${\ge}\,3$ & variable cell at 1 bar (NPT, \fn{MTKNPT}); \text
 \end{tabularx}
 \end{table}
 
-MD starts from random velocities for \incar{TEBEG}, without drift or rotation of the whole cell. At constant energy a relaxed crystal then settles at about half of \incar{TEBEG}, as in VASP. The thermostats bring it back: Berendsen within 1~ps, Langevin after about 10~ps, Andersen after some 10\,000 steps. The last lines of the output give the temperature that was really reached and warn if it is off.
+MD starts from random velocities for \incar{TEBEG}, without drift or rotation of the whole cell. At constant energy a relaxed crystal then settles at about half of \incar{TEBEG}, as in VASP. The thermostats bring it back: Berendsen within 1~ps, Langevin after about 10~ps. Andersen is very slow: in tests at 400~K the crystal had reached only about 330~K after 30\,000 steps, so prefer Langevin. The last lines of the output give the temperature that was really reached and warn if it is off.
 
 \section{Phonons}\label{sec:phonons}
 \incar{IBRION} = 5 and 6 do the same. The program moves each atom of your cell by a small distance $\pm\delta$, inside a $3\times3\times3$ supercell that it builds itself, and collects the forces. From these follow the force constants and the frequencies,
@@ -851,7 +851,7 @@ grace-kappa --poscar POSCAR --temperature 300 --steps 200000
 
 \runin{Checked} A Lennard-Jones liquid near its triple point (density 0.849, 1500 atoms, six runs) gives $6.83\pm0.22$ in reduced units. Published values are 7.1 \cite{allenli} and $6.99\pm0.03$ \cite{viscardy}.
 
-\runin{Limits} In a crystal the result grows with the length of the cell, because a short cell cuts off the vibrations that carry heat far. Never use the value of one cell: repeat it for longer cells and extrapolate $1/\kappa$ against $1/L$. An example is CsI with \mdl{GRACE-2L-OMAT-large-ft-E}, the measured lattice constant, a cell of 73~\AA{} and a run of 120~ps: it gives $0.31\pm0.06$~W/mK, while 1.08~W/mK is measured \cite{gerlich}. Longer cells were not tried, so this is no test of the model. The error in \file{kappa_summary.txt} is the noise of the run only. There is no thermostat: the summary gives the mean temperature that was really reached. Check in \file{kappa_convergence.dat} that the value has settled.
+\runin{Limits} In a crystal the result grows with the length of the cell, because a short cell cuts off the vibrations that carry heat far. Never use the value of one cell: repeat it for longer cells and extrapolate $1/\kappa$ against $1/L$. An example is CsI with \mdl{GRACE-2L-OMAT-large-ft-E}, the measured lattice constant, a cell of 73~\AA{} and a run of 120~ps: it gives $0.31\pm0.06$~W/mK, while 1.08~W/mK is measured \cite{gerlich}. The value had not settled either, and longer cells were not tried, so this is no test of the model. The error in \file{kappa_summary.txt} is the noise of the run only. There is no thermostat: the summary gives the mean temperature that was really reached. Check in \file{kappa_convergence.dat} that the value has settled.
 
 % ═════════════════════════════════════════════════════════════════════════════
 \chapter{Tools that build and compare structures}\label{ch:struct}
@@ -1212,7 +1212,7 @@ These errors were corrected on 25~December 2026. Repeat such results if they com
 \item \textbf{\cmd{grace-kappa}:} all conductivities. The run was at about half the temperature, energy was not conserved in compounds, tilted cells had the wrong cross-section, and pure noise could give a number.
 \item \textbf{Phonons:} a second crystal in the same folder got the frequencies of the first one. Some triclinic cells had wrong frequencies at $\Gamma$.
 \item \textbf{\cmd{grace-qha}} and the tools of Chapter~\ref{ch:phonons} with a \file{POSCAR} that is not a primitive cell, such as the cube of an \texttt{fcc} crystal: part of the vibrations was missing.
-\item \textbf{\cmd{grace-topo-phonons}} along a path: the number of band inversions was always 0, and some labels stood at the wrong place. The Weyl points and their charges were right.
+\item \textbf{\cmd{grace-topo-phonons}} along a path: the number of band inversions was always 0, and some labels stood at the wrong place. For a primitive cell, the Weyl points and their charges were right.
 \item \textbf{MD with \texttt{ISIF = 3}:} \file{XDATCAR} had the first cell only, so other tools read wrong structures.
 \item \textbf{Elastic constants} of tetragonal ($C_{44}$ was zero), trigonal, monoclinic and triclinic crystals, and of any crystal that is not placed along the usual axes.
 \item \textbf{\cmd{grace-moire}:} all twisted cells: the upper layer did not fit the cell. The stacking map was wrong too.
