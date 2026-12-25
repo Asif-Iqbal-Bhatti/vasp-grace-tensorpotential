@@ -309,8 +309,8 @@ with tempfile.TemporaryDirectory() as tmp:
                    "--arrhenius", "--temps", "600", "800",
                    "--trajs", xdatcar, xdat2,
                    "--ref", poscar, "--species", "Li", "--timestep", "2.0"], cwd=tmp)
-    record("Arrhenius analysis (2 temperatures)", "pass" if rc == 0 else "fail",
-           out[-300:] if rc else "")
+    record("Arrhenius analysis without a single jump is refused",
+           "pass" if rc != 0 and "two or more temperatures" in out and "Ea =" not in out else "fail", out[-300:])
 
 hop_check = """
 import numpy as np
@@ -328,6 +328,27 @@ assert [(e["from_site"], e["to_site"]) for e in events] == [(k % 4, (k + 1) % 4)
 # A visit of one frame does not count, neither on the way back nor on the way to another site
 walk = lambda sites: [(e["from_site"], e["to_site"], e["frame"]) for e in detect_hops([frame(shift=s / 4) for s in sites], ref, "Li", min_sojourn=2)[0]]
 assert walk([0, 0, 1, 0, 0, 1, 2, 2, 2, 3, 3, 0]) == [(0, 2, 6), (2, 3, 9)]
+# The files of the command against values by hand: one ion, four sites, 12 jumps in 121 frames of 2 fs, 10 frames at each site
+import contextlib, io, os, re, sys, tempfile
+from ase.io import write
+from vasp_grace import lihopping
+os.chdir(tempfile.mkdtemp()); write("POSCAR", ref, format="vasp"); write("REST", [frame()[[0]]] * 20, format="vasp-xdatcar")
+write("WALK", [frame(shift=k / 40)[[0]] for k in range(121)], format="vasp-xdatcar")
+def command(line):
+    sys.argv = ["grace-lihopping"] + line.split()
+    with contextlib.redirect_stdout(io.StringIO()) as said: lihopping.main()
+    return said.getvalue()
+for stride in 1, 2:
+    said = command(f"--traj WALK --format vasp-xdatcar --timestep 2 --stride {stride}"); site = np.loadtxt("hop_statistics.dat")
+    assert list(site[:, 4]) == [3, 3, 3, 3] and abs(site[:, 5].sum() / (12 / .242) - 1) < .02 and np.allclose(site[:, 6], .020, atol=.0035), site
+    assert abs(float(re.search("Overall hop rate *: ([-+.e0-9]+)", said)[1]) / (12 / .242) - 1) < .02
+arrhenius = "--arrhenius --format vasp-xdatcar --timestep 2 --temps 300 600 900 --trajs "
+said = command(arrhenius + "REST WALK WALK"); assert "left out" in said and len(np.loadtxt("arrhenius.dat")) == 2
+try: command(arrhenius + "REST REST WALK"); assert False
+except SystemExit as stop: assert "two or more temperatures" in str(stop)
+T = np.array([500., 700., 1000.])
+with contextlib.redirect_stdout(io.StringIO()): Ea, k0 = lihopping.arrhenius_analysis(T, 5 * np.exp(-.3 / (8.617333e-5 * T)))
+assert abs(Ea - .3) < 1e-4 and abs(k0 - 5) < 1e-2
 print("OK")
 """
 rc, out = run([PYTHON, "-W", "ignore", "-c", hop_check])
@@ -1743,6 +1764,9 @@ for name in "AB": os.makedirs("cache/" + name); open("cache/" + name + "/saved_m
 ident = lambda name: calculator.load_calculator(name, verbose=False).model_id
 old = ident("A"); assert old == ident("A") != ident("B") and ident("final_model") == ident("final_model") != old
 open("cache/A/saved_model.pb", "w").write("newer"); assert ident("A") != old
+from vasp_grace import calibrate
+calibrate.load_calibration = lambda path, base, model: types.SimpleNamespace()
+old = ident("A+c.json"); assert old == ident("A+c.json") != ident("B+c.json"); open("c.json", "w").write("{  }"); assert ident("A+c.json") != old
 print("OK")
 """
 rc, out = run([PYTHON, "-W", "ignore", "-c", model_check])

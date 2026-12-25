@@ -798,10 +798,10 @@ grace-lihopping --traj XDATCAR --ref POSCAR --species Li --timestep 2.0
 grace-lihopping --arrhenius --temps 600 800 1000 \
                 --trajs XDATCAR_600K XDATCAR_800K XDATCAR_1000K --ref POSCAR
 \end{lstlisting}
-\facts{a trajectory, and a \file{POSCAR} with the ideal sites}{\file{hop_events.dat}, \file{hop_statistics.dat}, \file{hop_network.dat}; with \opt{--arrhenius} also \file{arrhenius.dat}, \file{arrhenius.png}}{none}{\module{lihopping.py}}{grace-lihopping}
+\facts{a trajectory, and a \file{POSCAR} with the ideal sites, including empty ones}{\file{hop_events.dat}, \file{hop_statistics.dat}, \file{hop_network.dat}; with \opt{--arrhenius} also \file{arrhenius.dat}, \file{arrhenius.png}}{none}{\module{lihopping.py}}{grace-lihopping}
 \flow{XDATCAR\\POSCAR}{nearest site of each ion in each frame}{detect_hops}{rates and mean stay at each site}{compute_statistics}{which sites are connected}{compute_hop_network}{hop\_events.dat\\hop\_statistics.dat\\hop\_network.dat}
 
-\runin{Method} A jump counts only if the ion stays at the new site for at least \opt{--min_sojourn} frames. This removes ions that only shake across the border between two sites. The sites move with the cell if it changes.
+\runin{Method} A jump counts only if the ion stays at the new site for at least \opt{--min_sojourn} frames. This removes ions that only shake across the border between two sites. The sites move with the cell if it changes. The mean stay at a site is the time that ions spend there, divided by the number of departures.
 
 \runin{Limits} The sites are fixed. If the framework itself changes, use \cmd{grace-diffusion}.
 
@@ -1184,7 +1184,7 @@ Command & Check \\\midrule
 These errors were corrected on 25~December 2026. Repeat such results if they come from a copy that you downloaded earlier:
 
 \begin{itemize}
-\item \textbf{\cmd{grace-lihopping}:} many jumps were missed, so rates are too low, and activation energies can be wrong.
+\item \textbf{\cmd{grace-lihopping}:} all rates. Many jumps were missed, and with \opt{--stride} the time was too short. The mean stay was too long for sites that are often empty.
 \item \textbf{\cmd{grace-kappa}:} all conductivities. The run was at about half the temperature, and in compounds energy was not conserved.
 \item \textbf{Phonons:} a second crystal in the same folder got the frequencies of the first one. Some triclinic cells had wrong frequencies at $\Gamma$.
 \item \textbf{MD with \texttt{ISIF = 3}:} \file{XDATCAR} had the first cell only, so other tools read wrong structures.

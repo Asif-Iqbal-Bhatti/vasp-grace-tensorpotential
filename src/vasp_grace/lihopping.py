@@ -115,7 +115,7 @@ def detect_hops(trajectory, ref_atoms, species, min_sojourn=2):
     cell = np.array(ref_atoms.get_cell())
 
     n_frames = len(trajectory)
-    n_mobile = mob_mask.sum()
+    n_mobile = trajectory[0].get_chemical_symbols().count(species)      # there can be empty sites
 
     print(f"Reference sites : {n_sites} {species} sites")
     print(f"Trajectory      : {n_frames} frames, {n_mobile} mobile atoms")
@@ -161,17 +161,19 @@ def detect_hops(trajectory, ref_atoms, species, min_sojourn=2):
 # Statistics
 # ──────────────────────────────────────────────────────────────────────────────
 
-def compute_statistics(events, n_sites, n_mobile, n_frames, timestep_ps):
-    """Per-site hop counts, rates, mean residence times."""
+def compute_statistics(events, all_assign, n_sites, timestep_ps):
+    """Per-site hop counts, rates, mean residence times. timestep_ps: time between frames."""
+    n_frames, n_mobile = all_assign.shape
     total_time_ps = n_frames * timestep_ps
     hop_count = np.zeros(n_sites, dtype=int)
     for e in events:
         hop_count[e["from_site"]] += 1
 
     hop_rate = hop_count / (total_time_ps * n_mobile)          # hops/ps per atom
-    # Residence time: average time between departures from a site
+    # Residence time: time that ions spend at the site, for each departure
+    occupied_ps = np.bincount(all_assign.ravel(), minlength=n_sites) * timestep_ps
     with np.errstate(divide="ignore", invalid="ignore"):
-        res_time = np.where(hop_count > 0, total_time_ps / hop_count, np.inf)
+        res_time = np.where(hop_count > 0, occupied_ps / hop_count, np.inf)
 
     return hop_count, hop_rate, res_time
 
@@ -280,9 +282,9 @@ def main():
     parser.add_argument("--ref",    default="POSCAR",  help="Reference POSCAR with ideal sites.")
     parser.add_argument("--species",default="Li",      help="Mobile species symbol (default: Li).")
     parser.add_argument("--timestep", type=float, default=2.0,
-                        help="MD timestep in fs (default: 2.0).")
+                        help="Time between two frames of the file in fs (default: 2.0).")
     parser.add_argument("--stride", type=int, default=1,
-                        help="Read every Nth frame (default: 1).")
+                        help="Read every Nth frame (time is scaled to match).")
     parser.add_argument("--min_sojourn", type=int, default=2,
                         help="Min frames in new site to confirm a hop (default: 2).")
     parser.add_argument("--format", default=None,
@@ -298,7 +300,7 @@ def main():
 
     args = parser.parse_args()
 
-    timestep_ps = args.timestep * 1e-3   # fs → ps
+    timestep_ps = args.timestep * args.stride * 1e-3   # between the frames that are read, fs → ps
 
     if args.arrhenius:
         if not args.temps or not args.trajs or len(args.temps) != len(args.trajs):
@@ -321,7 +323,12 @@ def main():
             print(f"  Hop rate   : {rate:.6e} hops/ps/atom")
             rates.append(rate)
 
-        arrhenius_analysis(args.temps, rates)
+        moving = [(T, rate) for T, rate in zip(args.temps, rates) if rate > 0]
+        if len(moving) < len(rates):
+            print("\nWarning: temperatures without a jump are left out of the fit.")
+        if len(moving) < 2:
+            sys.exit("Error: the fit needs jumps at two or more temperatures. Run longer or hotter.")
+        arrhenius_analysis(*zip(*moving))
         return
 
     # Single trajectory mode
@@ -348,7 +355,7 @@ def main():
     print(f"Total simulation time : {total_time_ps:.3f} ps")
 
     hop_count, hop_rate, res_time = compute_statistics(
-        events, n_sites, n_mobile, n_frames, timestep_ps
+        events, all_assign, n_sites, timestep_ps
     )
 
     overall_rate = len(events) / (total_time_ps * n_mobile) if n_mobile > 0 else 0.0

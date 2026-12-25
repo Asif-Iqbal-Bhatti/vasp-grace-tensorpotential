@@ -145,8 +145,8 @@
 \texttt{--traj} & \texttt{XDATCAR} & Trajectory file. \\
 \texttt{--ref} & \texttt{POSCAR} & Reference POSCAR with ideal sites. \\
 \texttt{--species} & \texttt{Li} & Mobile species symbol. \\
-\texttt{--timestep} & \texttt{2.0} & MD timestep in fs. \\
-\texttt{--stride} & \texttt{1} & Read every Nth frame. \\
+\texttt{--timestep} & \texttt{2.0} & Time between two frames of the file in fs. \\
+\texttt{--stride} & \texttt{1} & Read every Nth frame (time is scaled to match). \\
 \texttt{--min\_\allowbreak sojourn} & \texttt{2} & Min frames in new site to confirm a hop. \\
 \texttt{--format} & -- & ASE format string for trajectory (auto-detected if omitted). \\
 \texttt{--arrhenius} & off & Perform Arrhenius analysis across multiple temperatures. \\
