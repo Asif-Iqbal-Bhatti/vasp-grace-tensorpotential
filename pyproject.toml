@@ -32,7 +32,6 @@ dependencies = [
     "matplotlib>=3.11",
     "tensorflow>=2.21",        # tensorpotential 0.6.2 needs < 2.22
     "tensorpotential>=0.6.2.2",
-    "elastic>=5.2.5.3",
     "spglib>=2.8",
 ]
 

@@ -360,7 +360,7 @@ rc, out = run([PYTHON, "-W", "ignore", os.path.join(os.path.dirname(os.path.absp
 checks = [line for line in out.splitlines() if line.startswith(("right", "WRONG"))]
 for line in checks:
     record(line[6:], "pass" if line.startswith("right") else "fail", line)
-record("known answers -- all seven checks ran", "pass" if rc == 0 and len(checks) == 7 else "fail", out[-400:])
+record("known answers -- all 23 checks ran", "pass" if rc == 0 and len(checks) == 23 else "fail", out[-400:])
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -455,7 +455,7 @@ else:
             [PYTHON, os.path.join(SCRIPT_DIR, "thermal_conductivity.py"),
              "--poscar", poscar, "--model", GRACE_MODEL,
              "--temperature", "300", "--steps", "500",
-             "--equil_frac", "0.4", "--nslabs", "4"],
+             "--equil_frac", "0.4", "--nslabs", "6"],
             cwd=tmp, timeout=300
         )
         record("thermal_conductivity -- 500 MD steps",
@@ -1882,8 +1882,15 @@ m.total_ke_transferred = 5.0                                                    
 known = 5.0 * units._e / (2 * 10e-12 * m.A * 1e-20) / 2.0e10
 assert abs(m._estimate_kappa(10.0) / known - 1) < 1e-3, (m._estimate_kappa(10.0), known)
 
+# Noise, and heat that seems to flow the wrong way, give no conductivity
+m.T_samples = [m.T_slab_sum.copy()] * 20
+T0 = m.T_slab_sum
+m.T_slab_sum = 600 - T0; assert m._estimate_kappa(10.0) is None
+m.T_slab_sum = T0
+
 # The bookkeeping of a run: heat, time and temperature of the production phase only
 import re
+value = lambda name: float(re.search(name + r"[^:]*: *([\\d.e+]+)", open("kappa_summary.txt", encoding="utf-8").read())[1])
 m, gains = MuellerPlatheNEMD(a, None, n_slabs=8, swap_interval=5), []
 swap = m._swap
 m._swap = lambda: gains.append((m.step, swap()))
@@ -1892,11 +1899,36 @@ for k in range(400):
     MaxwellBoltzmannDistribution(a, temperature_K=300, rng=np.random.default_rng(k))
     observe()
 used = [g for step, g in gains if step > 100]
-assert len(gains) == 80 and m.n_swaps == len(used) == 60 and abs(m.total_ke_transferred - sum(used)) < 1e-9
-assert m.kappa_log[-1] == (400, m._estimate_kappa(300 * 2e-3))
-value = lambda name: float(re.search(name + r"[^:]*: *([\\d.]+)", open("kappa_summary.txt", encoding="utf-8").read())[1])
-assert m.finalize(300, 2.0) == m.kappa_log[-1][1]
+assert len(gains) == 80 and m.n_swaps == len(used) == 60 and abs(m.total_ke_transferred - sum(used)) < 1e-9 and len(m.T_samples) == 30
+m.finalize(300, 2.0)
+assert abs(value("Heat flux") / (sum(used) * units._e / (2 * 0.6e-12 * m.A * 1e-20)) - 1) < 1e-3
 assert value("Production time") == 0.6 and value("Production steps") == 300 and abs(value("Mean temperature") - 300) < 10
+
+# A known profile with noise: conductivity and error; the exchange slabs do not count
+rng = np.random.default_rng(1)
+m = MuellerPlatheNEMD(a, None, n_slabs=16)
+z = (np.arange(16) + 0.5) / 16 * m.Lz
+true = 300 - 1.0 * np.abs(z - z[8])                                        # 1 K/A on both sides
+true[[0, 8]] += [-200, 200]
+m.T_samples = list(true + rng.normal(0, 5, (400, 16)))
+m.T_slab_sum, m.T_slab_n = np.sum(m.T_samples, axis=0), np.full(16, 400)
+m.total_ke_transferred = 5.0
+kappa = m.finalize(5000, 2.0)
+exact = 5.0 * units._e / (2 * 10e-12 * m.A * 1e-20) / 1e10
+assert abs(kappa / exact - 1) < 0.1 and 0 < m._gradient_error() < 0.06 and "no result" not in open("kappa_summary.txt", encoding="utf-8").read()
+m.T_samples = list(300 + rng.normal(0, 20, (400, 16)))                      # nothing but noise
+m.T_slab_sum = np.sum(m.T_samples, axis=0)
+assert m.finalize(5000, 2.0) is None and "no result" in open("kappa_summary.txt", encoding="utf-8").read()
+
+# A tilted cell: area and height do not depend on how the crystal is placed
+b = bulk("Cu").repeat((3, 3, 8)); b.rotate(33, (1, 2, 3), rotate_cell=True)
+b.positions += 0.05 * b.cell[2] / 8                 # not exactly on the border of two slabs
+m = MuellerPlatheNEMD(b, None, n_slabs=8)
+assert abs(m.A - 9 * np.sqrt(3) / 2 * 3.61 ** 2 / 2) < 1e-6 and abs(m.A * m.Lz - b.get_volume()) < 1e-6
+assert set(np.bincount(m._get_slab_ids())) == {9}
+for wrong in 7, 4:
+    try: MuellerPlatheNEMD(b, None, n_slabs=wrong); assert False
+    except ValueError: pass
 
 # The whole command with atoms that feel no force: nothing takes up kinetic energy, so it stays at 2T
 import sys
@@ -1917,6 +1949,7 @@ sys.argv = "grace-kappa --temperature 300 --steps 500 --timestep 2 --nslabs 8 --
 tc.main()
 assert value("Production steps") == 300 and value("Production time") == 0.6 and value("Swaps") <= 31
 assert abs(value("Mean temperature") - 600) < 150 and len(read("CONTCAR_kappa")) == len(a)
+assert abs(value("Energy drift")) < 1e-6
 print("OK")
 '''
 with tempfile.TemporaryDirectory() as td:

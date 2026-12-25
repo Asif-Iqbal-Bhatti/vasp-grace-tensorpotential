@@ -33,7 +33,7 @@ import matplotlib.pyplot as plt
 
 from ase import units
 from ase.io import read, write
-from ase.optimize import LBFGS, FIRE2
+from ase.optimize import BFGS, LBFGS, FIRE2
 from ase.filters import FrechetCellFilter
 
 # Molecular Dynamics
@@ -48,16 +48,15 @@ from ase.md.velocitydistribution import (
 )
 from ase.md.nose_hoover_chain import MTKNPT
 
-from elastic import get_elementary_deformations, get_elastic_tensor
-from elastic.elastic import get_cij_order      # not exported by the package itself
-
 # GRACE / TensorPotential
 try:
     from .calculator import load_calculator, DEFAULT_MODEL
     from .condmat.phonon_tools import ase_phonons
+    from .dislocation import rotate_elastic_tensor, voigt_to_full
 except ImportError:  # run as a plain script: python main.py
     from calculator import load_calculator, DEFAULT_MODEL
     from condmat.phonon_tools import ase_phonons
+    from dislocation import rotate_elastic_tensor, voigt_to_full
 
 
 # ==========================================
@@ -74,11 +73,10 @@ def parse_bool(val):
     raise ValueError(val)
 
 def safe_get_stress(atoms):
-    """Safely fetch stress, returning zeros if unavailable."""
+    """Stress, or zeros for a potential that has none."""
     try:
-        stress = atoms.get_stress(voigt=True)
-        return stress if stress is not None else np.zeros(6)
-    except Exception:
+        return atoms.get_stress(voigt=True)
+    except NotImplementedError:
         return np.zeros(6)
 
 def generate_dummy_potcar(atoms):
@@ -234,7 +232,9 @@ class VaspWriterObserver:
     def __init__(self, atoms, is_md=False):
         self.atoms = atoms
         self.step = 1
+        self.last_energy = None
         self.is_md = is_md
+        self.temperatures = []
 
         open("OSZICAR", "w").close()
         open("OUTCAR", "w").close()
@@ -277,6 +277,7 @@ class VaspWriterObserver:
         with open("OSZICAR", "a") as f:
             if self.is_md:
                 temp = self.atoms.get_temperature()
+                self.temperatures.append(temp)
                 kin_e = self.atoms.get_kinetic_energy()
                 tot_e = energy + kin_e
                 f.write(
@@ -284,8 +285,10 @@ class VaspWriterObserver:
                     f"F= {energy:15.8E} EK= {kin_e:15.8E}\n"
                 )
             else:
+                change = energy - (energy if self.last_energy is None else self.last_energy)
+                self.last_energy = energy
                 f.write(
-                    f"   {self.step:4d} F= {energy:15.8E} E0= {energy:15.8E}  d E ={0.0:15.8E}\n"
+                    f"   {self.step:4d} F= {energy:15.8E} E0= {energy:15.8E}  d E ={change:15.8E}\n"
                 )
 
         with open("OUTCAR", "a") as f:
@@ -343,6 +346,7 @@ def parse_incar(filepath="INCAR"):
         "ISYM": 0,
     }
 
+    ignored = []
     if os.path.exists(filepath):
         with open(filepath, "r") as f:
             for line in f:
@@ -350,7 +354,10 @@ def parse_incar(filepath="INCAR"):
                 for part in line.split(";"):                # NSW = 100 ; ISIF = 2
                     key, equals, val = part.partition("=")
                     key, val = key.strip().upper(), val.strip()
-                    if not equals or key not in params:
+                    if not equals:
+                        continue
+                    if key not in params:
+                        ignored.append(key)
                         continue
 
                     default = params[key]
@@ -367,173 +374,99 @@ def parse_incar(filepath="INCAR"):
                     except ValueError:
                         print(f"Warning: {filepath}: cannot read '{part.strip()}'. "
                               f"Using {key} = {default}.")
+    if ignored:
+        print(f"Not used by vasp-grace: {', '.join(dict.fromkeys(ignored))}")
 
     return params
 
 
-def write_elastic_results(Cij, Bij, cryst, filename_cij="ELASTIC_Cij.dat", filename_bij="ELASTIC_Bij.dat"):
+VOIGT = [(0, 0), (1, 1), (2, 2), (1, 2), (0, 2), (0, 1)]
+
+
+def elastic_tensor(atoms, calc, strain=0.005, fmax=0.002, steps=200):
     """
-    Save elastic outputs from jochym/Elastic.
+    All elastic constants from stresses, for any symmetry and any orientation of the cell.
 
-    get_elastic_tensor returns:
-        Cij, Bij
-    where Bij is the full lstsq return tuple:
-        (birch_coeffs, residuals, rank, singular_values)
+    The cell is strained by ± `strain` in each of the six Voigt directions, the atoms
+    relax, and C_ij = dσ_i/dε_j. The axes are x, y and z of the input.
+
+    Returns C (6x6, eV/Å³) averaged over the symmetry operations of the crystal, the
+    largest change through this average (a measure of the noise), and the number of
+    strained cells whose atoms did not relax to `fmax`.
     """
-    Cij_arr = np.array(Cij, dtype=float)
+    import spglib
 
-    birch_coeffs = np.array(Bij[0], dtype=float)
-    residuals = np.asarray(Bij[1], dtype=float)
-    rank = int(Bij[2])
-    singular_values = np.asarray(Bij[3], dtype=float)
+    C, unrelaxed = np.zeros((6, 6)), 0
+    for k, (i, j) in enumerate(VOIGT):
+        stress = []
+        for sign in (1, -1):
+            e = np.zeros((3, 3))
+            e[i, j] += sign * strain / 2
+            e[j, i] += sign * strain / 2
+            s = atoms.copy()
+            s.calc = calc
+            s.set_cell(atoms.cell.array @ (np.eye(3) + e), scale_atoms=True)
+            unrelaxed += not BFGS(s, logfile=None).run(fmax=fmax, steps=steps)
+            stress.append(s.get_stress(voigt=True))
+        C[:, k] = (stress[0] - stress[1]) / (2 * strain)
+        print(f"  strain {k + 1}/6 done")
 
-    # Save Cij
-    np.savetxt(
-        filename_cij,
-        np.atleast_2d(Cij_arr),
-        header="Cij returned by elastic.get_elastic_tensor (ASE units)"
-    )
-    
-    order = get_cij_order(cryst)
-    values = np.array(Cij, dtype=float) / units.GPa
+    full = voigt_to_full((C + C.T) / 2)
+    cell = atoms.cell.array
+    sym = spglib.get_symmetry((cell, atoms.get_scaled_positions(), atoms.numbers), symprec=1e-3)
+    turns = {r.tobytes(): cell.T @ r @ np.linalg.inv(cell.T) for r in sym["rotations"]}
+    full = np.mean([rotate_elastic_tensor(full, R) for R in turns.values()], axis=0)
+    averaged = np.array([[full[a + b] for b in VOIGT] for a in VOIGT])
+    return averaged, np.abs(averaged - C).max(), unrelaxed
 
-    with open("ELASTIC_Cij_GPa.dat", "w") as f:
-        f.write("Elastic constants (GPa)\n")
-        f.write("======================\n")
-        for name, value in zip(order, values):
-            f.write(f"{name:>5s} = {value:14.8f} GPa\n")
 
-    # Save Birch coefficients only
-    np.savetxt(
-        filename_bij,
-        np.atleast_2d(birch_coeffs),
-        header="Birch coefficients Bij[0] from elastic.get_elastic_tensor (ASE units)"
-    )
-    np.savetxt(
-        "ELASTIC_Bij_GPa.dat",
-        np.atleast_2d(birch_coeffs / units.GPa),
-        header="Birch coefficients in GPa"
-    )
-
-    # Save fit diagnostics safely
-    with open("ELASTIC_fit_info.txt", "w") as f:
-        f.write("jochym/Elastic least-squares fit diagnostics\n")
-        f.write("===========================================\n")
-        f.write(f"rank = {rank}\n")
-
-        f.write("residuals = ")
-        if residuals.size == 0:
-            f.write("[]")
-        else:
-            f.write(" ".join(f"{x:.12e}" for x in np.atleast_1d(residuals).ravel()))
-        f.write("\n")
-
-        f.write("singular_values = ")
-        if singular_values.size == 0:
-            f.write("[]")
-        else:
-            f.write(" ".join(f"{x:.12e}" for x in np.atleast_1d(singular_values).ravel()))
-        f.write("\n")
-        
-    
-def run_elastic_tensor_with_jochym(atoms, incar):
+def run_elastic_tensor(atoms, incar):
     """
-    Compute elastic constants using jochym/Elastic.
-
-    Intended VASP-like trigger:
-      IBRION = 5 or 6
-      ISIF >= 3
-
-    Workflow:
-      1. Assume input structure is already reasonably relaxed (as in VASP practice).
-      2. Generate elementary strained structures using Elastic.
-      3. For each strained structure, relax internal coordinates only (fixed cell)
-         using ASE optimizer + GRACE calculator.
-      4. Evaluate stress on each strained structure.
-      5. Pass all strained systems to Elastic to obtain Cij, Bij.
+    Elastic constants after a phonon run (IBRION = 5 or 6 with ISIF >= 3).
+    The structure should be relaxed before, as in VASP.
     """
-
-    print("\n--- Elastic tensor mode (jochym/Elastic) ---")
-    print("Trigger condition met: ISIF >= 3 together with IBRION = 5/6")
-
-    # Reference structure
+    print("\n--- Elastic constants (ISIF >= 3 together with IBRION = 5/6) ---")
     cryst = atoms.copy()
-    cryst.calc = load_calculator(incar["GRACE_MODEL"])
+    calc = load_calculator(incar["GRACE_MODEL"])
+    cryst.calc = calc
 
-    # Check residual stress on the reference structure
-    try:
-        ref_stress = cryst.get_stress(voigt=True)
-        max_ref_stress_gpa = np.max(np.abs(ref_stress / units.GPa))
-        print(f"Reference max |stress| = {max_ref_stress_gpa:.4f} GPa")
-        if max_ref_stress_gpa > 1.0:
-            print("Warning: reference structure is not close to zero stress.")
-            print("         Elastic constants are best computed from a pre-relaxed structure.")
-    except Exception:
-        print("Warning: could not evaluate reference stress before elastic workflow.")
+    pressure = np.max(np.abs(cryst.get_stress(voigt=True))) / units.GPa
+    print(f"Largest stress of the starting cell = {pressure:.4f} GPa")
+    if pressure > 1.0:
+        print("Warning: the starting cell is not free of stress. Relax it first.")
 
-    # n = number of points per elementary deformation
-    # d = deformation magnitude parameter as used in Elastic examples
-    systems = get_elementary_deformations(cryst, n=5, d=0.33)
+    ediffg = incar["EDIFFG"]
+    fmax = min(abs(ediffg), 0.002) if ediffg < 0 else 0.002
+    C, noise, unrelaxed = elastic_tensor(cryst, calc, fmax=fmax)
+    C, noise = C / units.GPa, noise / units.GPa
+    lowest = np.linalg.eigvalsh(C)[0]
 
-    print(f"Generated {len(systems)} elementary deformations")
+    np.savetxt("ELASTIC_Cij.dat", C, fmt="%12.4f",
+               header="Elastic constants in GPa, axes x y z of the POSCAR, order xx yy zz yz xz xy")
+    with open("ELASTIC_Cij_GPa.dat", "w") as f:
+        f.write("Elastic constants (GPa), axes x y z of the POSCAR\n")
+        f.write("======================\n")
+        for i in range(6):
+            for j in range(i, 6):
+                f.write(f" C_{i + 1}{j + 1} = {C[i, j] + 0.0:14.8f} GPa\n")
+    with open("ELASTIC_fit_info.txt", "w") as f:
+        f.write("Elastic constants from stresses at strains of +-0.5 %\n")
+        f.write(f"stress of the starting cell (GPa)       = {pressure:.4f}\n")
+        f.write(f"largest change by symmetry (GPa)        = {noise:.4f}\n")
+        f.write(f"strained cells that did not relax       = {unrelaxed} of 12\n")
+        f.write(f"lowest eigenvalue of the matrix (GPa)   = {lowest:.4f}"
+                f"   ({'stable' if lowest > 0 else 'UNSTABLE'})\n")
 
-    # For VASP, the Elastic docs switch to internal degrees of freedom optimization
-    # before the strained stress calculations. We emulate that by relaxing atomic
-    # positions only (fixed cell) with ASE optimizer on each strained structure.
-    #
-    # Use a force threshold consistent
-    ediffg = incar.get("EDIFFG", -0.01)
-    fmax = abs(ediffg) if ediffg < 0 else 0.05
+    print("Cij (GPa), order xx yy zz yz xz xy:")
+    print(np.array2string(C + 0.0, precision=2, suppress_small=True))
+    print(f"Largest change by symmetry: {noise:.3f} GPa")
+    if unrelaxed:
+        print(f"Warning: in {unrelaxed} of 12 strained cells the atoms did not relax to {fmax} eV/Å.")
+    if lowest <= 0:
+        print("Warning: the crystal is not stable against strain (negative eigenvalue).")
+    print("Wrote:\n  - ELASTIC_Cij_GPa.dat\n  - ELASTIC_Cij.dat\n  - ELASTIC_fit_info.txt\n")
 
-    relaxed_systems = []
 
-    for i, s in enumerate(systems, start=1):
-        s = s.copy()
-        s.calc = load_calculator(incar["GRACE_MODEL"])
-
-        print(f"  deformation {i:3d}/{len(systems):3d}: relaxing internal coordinates...")
-
-        # Fixed-cell ionic relaxation only
-        opt = FIRE2(s, logfile=None)
-        opt.run(fmax=fmax, steps=max(incar.get("NSW", 50), 50))
-
-        # Ensure stress is evaluated and cached
-        _ = s.get_potential_energy()
-        _ = s.get_stress(voigt=True)
-
-        relaxed_systems.append(s)
-
-    # Now fit elastic tensor from the strained systems
-    Cij, Bij = get_elastic_tensor(cryst, systems=relaxed_systems)
-    order = get_cij_order(cryst)
-    write_elastic_results(Cij, Bij, cryst)
-
-    print("Elastic tensor calculation completed.")
-    print("Wrote:")
-    print("  - ELASTIC_Cij.dat")
-    print("  - ELASTIC_Bij.dat")
-    print("  - ELASTIC_Cij_GPa.dat")
-    print("  - ELASTIC_Bij_GPa.dat")
-    print("  - ELASTIC_fit_info.txt")
-    
-    print("\nElastic summary:")
-    print("Cij (GPa):")
-    for name, value in zip(order, np.array(Cij, dtype=float) / units.GPa):
-        print(f"{name} = {value:12.6f} GPa")
-    
-    print("Birch coefficients (GPa):")
-    print(np.array(Bij[0], dtype=float) / units.GPa)
-    
-    print("Fit residuals:")
-    print(np.array(Bij[1], dtype=float))
-    
-    print("Fit rank:")
-    print(Bij[2])
-    
-    print("Singular values:")
-    print(np.array(Bij[3], dtype=float))
-    print()
-    
 # ==========================================
 # 4. ASE Phonon Driver
 # ==========================================
@@ -709,7 +642,7 @@ def main():
         # VASP-like behavior: for finite differences, also compute elastic tensor
         # when ISIF >= 3.
         if incar["ISIF"] >= 3:
-            run_elastic_tensor_with_jochym(atoms, incar)
+            run_elastic_tensor(atoms, incar)
 
         return
 
@@ -785,7 +718,13 @@ def main():
         observer = VaspWriterObserver(atoms, is_md=True)
         md.attach(observer, interval=1)
         md.run(nsw)         # ASE calls the observer for the starting point too
-        print("MD successfully completed.")
+        reached = np.mean(observer.temperatures[len(observer.temperatures) // 2:])
+        print(f"MD successfully completed. Mean temperature of the second half: {reached:.0f} K (TEBEG = {temperature:g} K).")
+        if abs(reached - temperature) > max(0.1 * temperature, 10):
+            constant_energy = incar["ISIF"] < 3 and incar["MDALGO"] not in (1, 2, 3)
+            print("Warning: this is not the temperature you asked for. " +
+                  ("At constant energy (MDALGO = 0) about half of the starting heat goes into the bonds: use MDALGO = 3."
+                   if constant_energy else "Run longer, and leave out the first part of the run."))
 
     # ==========================================
     # ROUTINE C: Geometry Optimization
@@ -793,6 +732,10 @@ def main():
     else:
         print(f"Performing Geometry Optimization (IBRION={ibrion}, NSW={nsw}, ISIF={isif})...")
 
+        if isif > 4:
+            print(f"Warning: ISIF = {isif} is not available. Only the positions relax, the cell stays fixed.")
+        if ediffg >= 0:
+            print("Note: EDIFFG >= 0 is a limit for the energy in VASP. Here forces are relaxed below 0.05 eV/Å.")
         if isif == 3:
             opt_target = FrechetCellFilter(atoms)
         elif isif == 4:
@@ -807,8 +750,12 @@ def main():
 
         observer = VaspWriterObserver(atoms, is_md=False)
         optimizer.attach(observer, interval=1)
-        optimizer.run(fmax=fmax, steps=nsw)     # ASE calls the observer for the starting point too
-        print("Optimization successfully completed.")
+        converged = optimizer.run(fmax=fmax, steps=nsw)     # ASE calls the observer for the starting point too
+        if converged:
+            print("Optimization successfully completed.")
+        else:
+            print(f"Warning: NOT converged after NSW = {nsw} steps (limit {fmax} eV/Å). "
+                  "Copy CONTCAR to POSCAR and continue.")
 
 
 if __name__ == "__main__":

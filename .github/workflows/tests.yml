@@ -18,10 +18,10 @@ jobs:
             python: "3.11"
             packages: >-
               numpy==2.4.* scipy==1.17.* matplotlib==3.11.* ase==3.30.0
-              elastic==5.2.5.3 spglib==2.8.0 phonopy==4.15.0 symfc==1.9.0 gudhi==3.13.0
+              spglib==2.8.0 phonopy==4.15.0 symfc==1.9.0 gudhi==3.13.0
           - name: newest (Python 3.13)
             python: "3.13"
-            packages: numpy scipy matplotlib ase elastic spglib phonopy symfc gudhi
+            packages: numpy scipy matplotlib ase spglib phonopy symfc gudhi
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

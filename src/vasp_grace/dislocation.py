@@ -117,7 +117,7 @@ def extract_QRT(C_full):
 def _complete_by_symmetry(C):
     """
     Fill symmetry-equivalent Voigt constants when only the independent ones are
-    listed, as jochym/Elastic does for cubic, hexagonal, trigonal and tetragonal
+    listed, as older versions of vasp-grace did for cubic, hexagonal, trigonal and tetragonal
     cells. Keys are 0-based (i, j) with i <= j.
     """
     C = dict(C)
@@ -162,7 +162,7 @@ def parse_elastic_file(filename):
                 continue
             if "=" in line:
                 name, val = line.split("=")
-                digits = [c for c in name if c.isdigit()]   # "C11" or "C_11" (jochym/Elastic)
+                digits = [c for c in name if c.isdigit()]   # "C11" or "C_11"
                 if len(digits) == 2:
                     C[tuple(sorted(int(c) - 1 for c in digits))] = float(val.strip().split()[0])
         C = _complete_by_symmetry(C)
