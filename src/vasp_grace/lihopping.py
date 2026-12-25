@@ -127,39 +127,32 @@ def detect_hops(trajectory, ref_atoms, species, min_sojourn=2):
 
     for f, atoms in enumerate(trajectory):
         sym = np.array(atoms.get_chemical_symbols())
-        pos = atoms.positions[sym == species]
+        # fractional and wrapped: neither a changing cell nor a long way through the crystal hides the site
+        pos = atoms.get_scaled_positions(wrap=True)[sym == species] @ cell
         ids, dists = assign_sites(pos, ref_mob_pos, cell)
         all_assign[f] = ids
         all_dists[f]  = dists
         if (f + 1) % 500 == 0:
             print(f"  processed frame {f+1}/{n_frames}")
 
-    # Sojourn-filtered hop detection per atom
+    # Sojourn-filtered hop detection per atom: a stay is a run of frames at one site,
+    # and visits shorter than min_sojourn are left out
     events = []
     for atom in range(n_mobile):
         a = all_assign[:, atom]
-        f = 0
-        while f < n_frames - 1:
-            if a[f + 1] != a[f]:
-                new_site = a[f + 1]
-                # Find how long the atom stays in new_site
-                end = f + 1
-                while end < n_frames and a[end] == new_site:
-                    end += 1
-                sojourn = end - (f + 1)
-                if sojourn >= min_sojourn:
-                    events.append({
-                        "frame"    : f + 1,
-                        "atom_id"  : atom,
-                        "from_site": int(a[f]),
-                        "to_site"  : int(new_site),
-                        "distance" : float(all_dists[f + 1, atom]),
-                    })
-                    f = end          # jump past sojourn
-                else:
-                    f = end          # skip short visit
-            else:
-                f += 1
+        starts = np.concatenate([[0], np.flatnonzero(np.diff(a)) + 1])
+        lengths = np.diff(np.append(starts, n_frames))
+        site = a[0]
+        for start, length in zip(starts[1:], lengths[1:]):
+            if a[start] != site and length >= min_sojourn:
+                events.append({
+                    "frame"    : int(start),
+                    "atom_id"  : atom,
+                    "from_site": int(site),
+                    "to_site"  : int(a[start]),
+                    "distance" : float(all_dists[start, atom]),
+                })
+                site = a[start]
 
     return events, all_assign, ref_mob_pos
 

@@ -67,15 +67,14 @@ import warnings
 warnings.filterwarnings("ignore", category=UserWarning)
 
 from ase.io import read
-from ase.phonons import Phonons
 
 try:
     from ..calculator import load_calculator
-    from .phonon_tools import (bands_and_vectors, eigensystem, chern_on_sphere, find_nodes,
+    from .phonon_tools import (ase_phonons, bands_and_vectors, eigensystem, chern_on_sphere, find_nodes,
                                have_phonopy, phonopy_phonons, effective_phonons, relax_under_load)
 except ImportError:  # run as a plain script; needs vasp_grace installed
     from vasp_grace.calculator import load_calculator
-    from vasp_grace.condmat.phonon_tools import (bands_and_vectors, eigensystem,
+    from vasp_grace.condmat.phonon_tools import (ase_phonons, bands_and_vectors, eigensystem,
                                                  chern_on_sphere, find_nodes,
                                                  have_phonopy, phonopy_phonons,
                                                  effective_phonons, relax_under_load)
@@ -90,21 +89,9 @@ except ImportError:  # run as a plain script; needs vasp_grace installed
 # ──────────────────────────────────────────────────────────────────────────────
 
 def build_phonon_object(atoms, calc, supercell=(3, 3, 3), delta=0.015):
-    """
-    Initialise ASE Phonons from cached displacement data (phonon.*.json).
-    If no cached data is found, runs fresh finite-displacement calculations.
-    """
-    ph = Phonons(atoms, calc, supercell=supercell, delta=delta, name="phonon")
-
-    cache_exists = os.path.exists(f"phonon.{0}.{0}.json")
-    if cache_exists:
-        print("Loading cached phonon force constants (phonon.*.json)...")
-        ph.read(method="Frederiksen", symmetrize=3, acoustic=True, cutoff=None)
-    else:
-        print("No cached phonon data found. Running finite-displacement calculations...")
-        ph.run()
-        ph.read(method="Frederiksen", symmetrize=3, acoustic=True, cutoff=None)
-    return ph
+    """Force constants from finite displacements with ASE."""
+    print("Running finite-displacement calculations...")
+    return ase_phonons(atoms, calc, supercell, delta)
 
 
 # ──────────────────────────────────────────────────────────────────────────────

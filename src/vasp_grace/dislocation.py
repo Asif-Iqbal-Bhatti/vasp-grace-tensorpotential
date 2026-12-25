@@ -29,7 +29,7 @@ Usage
 
     # Anisotropic using elastic constants from the elastic module
     grace-dislocation --poscar POSCAR --type edge --burgers 2.8 \\
-                          --method anisotropic --elastic ELASTIC_Cij_GPa.dat
+                          --elastic ELASTIC_Cij_GPa.dat
 
     # Specify slip plane normal and slip direction as Cartesian unit vectors
     grace-dislocation --poscar POSCAR --type screw --burgers 2.8 \\
@@ -634,8 +634,8 @@ def main():
                         help="Slip plane normal as Miller indices (hkl).")
 
     # Elasticity
-    parser.add_argument("--method", choices=["isotropic", "anisotropic"], default="isotropic",
-                        help="Displacement field method (default: isotropic).")
+    parser.add_argument("--method", choices=["isotropic", "anisotropic"],
+                        help="Displacement field method. Without it: anisotropic if --elastic is given, otherwise isotropic.")
     parser.add_argument("--poisson", type=float, default=0.3,
                         help="Poisson ratio for isotropic Volterra (default: 0.3).")
     parser.add_argument("--elastic", default=None,
@@ -652,6 +652,9 @@ def main():
                         help="Max relaxation steps (default: 500).")
 
     args = parser.parse_args()
+    if args.method == "isotropic" and args.elastic:
+        parser.error("--method isotropic does not use the constants in --elastic; leave one of them out")
+    args.method = args.method or ("anisotropic" if args.elastic else "isotropic")
 
     # ── Load structure ──────────────────────────────────────────────────────
     if not os.path.exists(args.poscar):

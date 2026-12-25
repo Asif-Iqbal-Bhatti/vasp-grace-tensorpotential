@@ -54,6 +54,19 @@ def available_models():
     return list(MODELS_NAME_LIST)
 
 
+def model_id(model_identifier):
+    """
+    What identifies a model: its name and, for files on disk, their sizes and times,
+    because a model that is trained again can have the same path.
+    """
+    paths = [model_identifier]
+    if os.path.isdir(model_identifier):
+        paths = sorted(glob.glob(os.path.join(model_identifier, "**"), recursive=True))
+    files = [(os.path.relpath(p, model_identifier), os.path.getsize(p), os.stat(p).st_mtime_ns)
+             for p in paths if os.path.isfile(p)]
+    return repr((os.path.abspath(model_identifier), files)) if files else model_identifier
+
+
 def load_calculator(model_identifier=DEFAULT_MODEL, verbose=True, uq=False):
     """
     Return an ASE calculator for a GRACE model path or foundation model name.
@@ -66,7 +79,9 @@ def load_calculator(model_identifier=DEFAULT_MODEL, verbose=True, uq=False):
         name, path = model_identifier.split("+", 1)
         if not os.path.exists(path):
             raise FileNotFoundError(f"calibration file {path} not found")
-        return load_calibration(path, load_calculator(name, verbose, uq), name)
+        calc = load_calibration(path, load_calculator(name, verbose, uq), name)
+        calc.model_id = model_id(name) + "+" + model_id(path)
+        return calc
     if os.path.exists(model_identifier):
         from tensorpotential.calculator import TPCalculator
         if verbose:
@@ -77,6 +92,7 @@ def load_calculator(model_identifier=DEFAULT_MODEL, verbose=True, uq=False):
         if verbose:
             print(f"Loading GRACE foundation model: {model_identifier}")
         calc = grace_fm(model_identifier)
+    calc.model_id = model_id(model_identifier)
 
     if uq:
         enable_calm(calc, model_identifier)

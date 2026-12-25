@@ -29,12 +29,45 @@ each gap sum to zero (Nielsen–Ninomiya), which checks a node search for
 completeness.
 """
 
+import hashlib
+import os
+
 import numpy as np
 from ase import units
+from ase.phonons import Phonons
 
 THZ_PER_EV = units._e / units._hplanck / 1e12
 # sqrt(eV / Å² / amu) -> eV, the factor ASE uses for phonon energies
 _SQRT_TO_EV = units._hbar * 1e10 / np.sqrt(units._e * units._amu)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Force constants from finite displacements (ASE)
+# ──────────────────────────────────────────────────────────────────────────────
+
+def displacement_folder(atoms, calc, supercell, delta, root="phonon"):
+    """
+    Folder for the forces of the displaced cells. Its name depends on the crystal, the
+    supercell, the displacement and the model (calc.model_id, set by load_calculator),
+    so finished forces are used again for the same input and never for another one.
+    """
+    key = hashlib.sha256()
+    for x in (atoms.numbers, atoms.pbc, atoms.cell.array, atoms.positions, supercell, delta):
+        key.update(repr((np.round(np.asarray(x, float), 8) + 0.0).tolist()).encode())
+    key.update(getattr(calc, "model_id", type(calc).__name__).encode())
+    return os.path.join(root, key.hexdigest()[:12])
+
+
+def ase_phonons(atoms, calc, supercell=(3, 3, 3), delta=0.015):
+    """Force constants from ASE. An interrupted run continues where it stopped."""
+    ph = Phonons(atoms, calc, supercell=tuple(supercell), delta=delta,
+                 name=displacement_folder(atoms, calc, supercell, delta))
+    ph.cache.strip_empties()                    # left by an interrupted run
+    if len(ph.cache):
+        print(f"Continuing with the {len(ph.cache)} finished displacements in {ph.name}/")
+    ph.run()
+    ph.read(method="Frederiksen", symmetrize=3, acoustic=True, cutoff=None)
+    return ph
 
 
 # ──────────────────────────────────────────────────────────────────────────────

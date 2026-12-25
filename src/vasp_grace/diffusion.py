@@ -36,8 +36,8 @@ Outputs
     diffusion.png         MSD curves, and the Arrhenius plot when there is one
     diffusion_summary.txt everything in words, including warnings
 
-The cell must be fixed (NVT or NVE): an XDATCAR written by vasp-grace holds only
-the first cell of an NPT run.
+The cell must be fixed (NVT or NVE). If it changes, the average cell is used, with
+a warning.
 """
 
 import os

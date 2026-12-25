@@ -239,6 +239,20 @@ with tempfile.TemporaryDirectory() as tmp:
                    "--method", "anisotropic", "--elastic", elastic_dat], cwd=tmp)
     record("anisotropic Stroh formalism", "pass" if rc == 0 else "fail", out[-300:] if rc else "")
 
+    # The elastic constants are used without --method, and never ignored in silence
+    built = os.path.join(tmp, "POSCAR_dislocation")
+    with open(built) as f:
+        explicit = f.read()
+    os.remove(built)
+    base = [PYTHON, os.path.join(SCRIPT_DIR, "dislocation.py"), "--poscar", poscar, "--type", "edge",
+            "--burgers", "2.86", "--elastic", elastic_dat]
+    rc, out = run(base, cwd=tmp)
+    with open(built) as f:
+        same = f.read() == explicit
+    rc2, out2 = run(base + ["--method", "isotropic"], cwd=tmp)
+    record("--elastic alone gives the anisotropic field; with --method isotropic it is refused",
+           "pass" if rc == 0 and same and "method=anisotropic" in out and rc2 != 0 else "fail", (out + out2)[-300:])
+
 
 # ──────────────────────────────────────────────────────────────────────────────
 # 4. moire.py
@@ -297,6 +311,28 @@ with tempfile.TemporaryDirectory() as tmp:
                    "--ref", poscar, "--species", "Li", "--timestep", "2.0"], cwd=tmp)
     record("Arrhenius analysis (2 temperatures)", "pass" if rc == 0 else "fail",
            out[-300:] if rc else "")
+
+hop_check = """
+import numpy as np
+from ase import Atoms
+from vasp_grace.lihopping import detect_hops
+ref = Atoms("Li4", scaled_positions=[[k / 4 + .02, .5, .5] for k in range(4)], cell=[20, 5, 5], pbc=True)
+def frame(shift=0., strain=0.):
+    a = ref.copy(); a.set_cell(ref.cell[:] * (1 + strain), scale_atoms=True)
+    p = a.get_scaled_positions(wrap=False); p[0, 0] += shift; a.set_scaled_positions(p); return a
+# Atoms at rest in a cell that grows by 15 % do not jump
+assert len(detect_hops([frame(strain=.15 * k / 40) for k in range(41)], ref, "Li")[0]) == 0
+# One ion walks three times around the cell: 12 jumps, one site after the other
+events = detect_hops([frame(shift=k / 40) for k in range(121)], ref, "Li")[0]
+assert [(e["from_site"], e["to_site"]) for e in events] == [(k % 4, (k + 1) % 4) for k in range(12)], events
+# A visit of one frame does not count, neither on the way back nor on the way to another site
+walk = lambda sites: [(e["from_site"], e["to_site"], e["frame"]) for e in detect_hops([frame(shift=s / 4) for s in sites], ref, "Li", min_sojourn=2)[0]]
+assert walk([0, 0, 1, 0, 0, 1, 2, 2, 2, 3, 3, 0]) == [(0, 2, 6), (2, 3, 9)]
+print("OK")
+"""
+rc, out = run([PYTHON, "-W", "ignore", "-c", hop_check])
+record("hop detection -- growing cell gives no jumps, long way gives every jump",
+       "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-400:])
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -1690,15 +1726,27 @@ else:
 
 section("19. vasp-grace  (every branch of the main program, with EMT forces)")
 
+model_check = """
+import os, tempfile
+from vasp_grace.calculator import model_id
+os.chdir(tempfile.mkdtemp()); assert model_id("GRACE-2L-OAM") == "GRACE-2L-OAM" != model_id("GRACE-1L-OAM")
+os.makedirs("final_model/variables"); open("final_model/variables/data", "w").write("one"); a = model_id("final_model"); assert a == model_id("final_model")
+os.utime("final_model/variables/data", ns=(1, 1)); b = model_id("final_model"); assert a != b                 # trained again, same path
+open("c.json", "w").write("{}"); c = model_id("c.json"); open("c.json", "w").write("{ }"); assert c != model_id("c.json")
+print("OK")
+"""
+rc, out = run([PYTHON, "-W", "ignore", "-c", model_check])
+record("a model that is trained again counts as another model", "pass" if rc == 0 and out.rstrip().endswith("OK") else "fail", "" if rc == 0 else out[-400:])
+
 main_check = textwrap.dedent(r"""
-    import os, sys, numpy as np, vasp_grace.main as M
+    import contextlib, glob, io, os, sys, numpy as np, vasp_grace.main as M
     from ase.build import bulk
     from ase.calculators.emt import EMT
     from ase.io import read, write
     from ase.units import GPa
     M.load_calculator = lambda *a, **k: EMT()                 # simple forces in place of GRACE
     def run(name, atoms, **incar):
-        os.makedirs(name); os.chdir(name); write("POSCAR", atoms, format="vasp"); sys.argv = ["vasp-grace"]
+        os.makedirs(name, exist_ok=True); os.chdir(name); write("POSCAR", atoms, format="vasp"); sys.argv = ["vasp-grace"]
         open("INCAR", "w").write("".join(f"{k} = {v}\n" for k, v in incar.items())); M.main()
         files = set(os.listdir(".")); out = open("OUTCAR").read(); os.chdir(".."); return files, out
     cu = bulk("Cu", a=3.6); cell = bulk("Cu", a=3.7, cubic=True); shaken = cell.copy(); shaken.rattle(.05, seed=1)
@@ -1712,9 +1760,19 @@ main_check = textwrap.dedent(r"""
     f, out = run("relax", shaken, IBRION=2, NSW=200, ISIF=3, EDIFFG=-.01); assert base | {"XDATCAR", "grace_opt.log", "grace_opt.traj"} <= f
     end = read("relax/CONTCAR"); assert abs(end.get_volume() ** (1 / 3) - 3.59) < .02
     f, out = run("fixed", shaken, IBRION=1, NSW=50, ISIF=2); assert np.allclose(read("fixed/CONTCAR").cell, shaken.cell, atol=1e-6)
-    f, out = run("nvt", cell, IBRION=0, NSW=5, ISIF=2, MDALGO=3, POTIM=1); assert "XDATCAR" in f and out.count(" STEP ") >= 6
+    # Every step is listed once, also in a folder that was used before, and the last frame is the CONTCAR
+    def frames(name):
+        x, last = read(name + "/XDATCAR", index=":"), read(name + "/CONTCAR"); assert len(open(name + "/OSZICAR").readlines()) == len(x)
+        assert np.allclose(x[-1].cell, last.cell, atol=1e-6) and np.allclose((x[-1].get_scaled_positions() - last.get_scaled_positions() + .5) % 1, .5, atol=1e-6)
+        return x
+    first = open("relax/OSZICAR").read(); energies = [l.split()[2] for l in first.splitlines()]; assert energies[0] != energies[1]
+    assert np.allclose(frames("relax")[0].cell, cell.cell, atol=1e-6); f, out = run("relax", shaken, IBRION=2, NSW=200, ISIF=3, EDIFFG=-.01)
+    assert open("relax/OSZICAR").read() == first and len(frames("relax")) == len(energies)
+    f, out = run("nvt", cell, IBRION=0, NSW=5, ISIF=2, MDALGO=3, POTIM=1); assert "XDATCAR" in f and out.count(" STEP ") == 6 == len(frames("nvt"))
+    assert open("nvt/XDATCAR").read().count("vasp-grace") == 1
     assert np.allclose(read("nvt/CONTCAR").cell, cell.cell, atol=1e-6)
-    f, out = run("npt", cell, IBRION=0, NSW=5, POTIM=1); assert not np.allclose(read("npt/CONTCAR").cell, cell.cell, atol=1e-6)      # ISIF = 3 is the default
+    f, out = run("npt", cell, IBRION=0, NSW=5, POTIM=1); x = frames("npt"); assert not np.allclose(x[0].cell, x[-1].cell, atol=1e-6)
+    assert not np.allclose(read("npt/CONTCAR").cell, cell.cell, atol=1e-6)      # ISIF = 3 is the default
     sheared = cu.copy(); sheared.set_cell(cu.cell[:] @ (np.eye(3) + [[0, .04, .02], [0, .03, .05], [0, 0, -.02]]), scale_atoms=True)
     assert sheared.cell.get_bravais_lattice().name == "TRI"
     for name, atoms, isif in (("fcc", cu, 3), ("cubic", cell, 2), ("triclinic", sheared, 2)):
@@ -1723,6 +1781,18 @@ main_check = textwrap.dedent(r"""
         assert base | {"phonon_gamma.dat", "phonon_band.png", "force_constants.npy"} <= f, (name, f)
         assert np.sort(np.abs(np.loadtxt(name + "/phonon_gamma.dat")[:, 2]))[2] < 1e-3, name
         assert ("ELASTIC_Cij_GPa.dat" in f) == (isif == 3)
+    # Displacements are used again for the same input only. Before, a second crystal got the forces of the first
+    small, large = bulk("Cu", a=3.5), bulk("Cu", a=3.7); K = lambda name: np.load(name + "/force_constants.npy")
+    run("again", small, IBRION=6, NSW=1, ISIF=2); first = K("again"); time = lambda: [os.stat(p).st_mtime_ns for p in sorted(glob.glob("again/phonon/*/*"))]; t0 = time()
+    run("again", small, IBRION=6, NSW=1, ISIF=2); assert time() == t0 and len(t0) == 7 and np.array_equal(K("again"), first)
+    run("again", large, IBRION=6, NSW=1, ISIF=2); run("fresh", large, IBRION=6, NSW=1, ISIF=2)
+    assert np.array_equal(K("again"), K("fresh")) and not np.allclose(K("again"), first, atol=.1)
+    open(sorted(glob.glob("fresh/phonon/*/*"))[0], "w").close(); run("fresh", large, IBRION=6, NSW=1, ISIF=2); assert np.allclose(K("again"), K("fresh"), atol=1e-9)   # interrupted
+    # INCAR: several tags on a line, words after a number, and a message instead of silence
+    open("INCAR", "w").write("IBRION = 0 ; NSW = 5 steps ; isif=2  # ; NSW = 7\nLPHON_DISPERSION = .T.\nPOTIM = two\nGRACE_MODEL = my model/a+b.json\nLEPSILON = maybe\n")
+    with contextlib.redirect_stdout(io.StringIO()) as said: p = M.parse_incar("INCAR")
+    assert (p["IBRION"], p["NSW"], p["ISIF"], p["LPHON_DISPERSION"], p["POTIM"], p["LEPSILON"]) == (0, 5, 2, True, None, False) and p["GRACE_MODEL"] == "my model/a+b.json"
+    assert said.getvalue().count("Warning") == 2 and "POTIM = two" in said.getvalue() and "LEPSILON = maybe" in said.getvalue()
     c = {l.split("=")[0].strip(): float(l.split("=")[1].split()[0]) for l in open("fcc/ELASTIC_Cij_GPa.dat") if "GPa\n" in l and "=" in l and "==" not in l}
     assert c["C_11"] > c["C_12"] > c["C_44"] > 50, c
     print("OK")

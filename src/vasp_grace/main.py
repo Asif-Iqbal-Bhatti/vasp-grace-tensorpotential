@@ -47,7 +47,6 @@ from ase.md.velocitydistribution import (
     ZeroRotation,
 )
 from ase.md.nose_hoover_chain import MTKNPT
-from ase.phonons import Phonons
 
 from elastic import get_elementary_deformations, get_elastic_tensor
 from elastic.elastic import get_cij_order      # not exported by the package itself
@@ -55,8 +54,10 @@ from elastic.elastic import get_cij_order      # not exported by the package its
 # GRACE / TensorPotential
 try:
     from .calculator import load_calculator, DEFAULT_MODEL
+    from .condmat.phonon_tools import ase_phonons
 except ImportError:  # run as a plain script: python main.py
     from calculator import load_calculator, DEFAULT_MODEL
+    from condmat.phonon_tools import ase_phonons
 
 
 # ==========================================
@@ -65,7 +66,12 @@ except ImportError:  # run as a plain script: python main.py
 
 def parse_bool(val):
     """Parse VASP-like booleans."""
-    return str(val).strip().upper() in {"T", ".TRUE.", "TRUE", "1", "YES", "Y"}
+    word = str(val).strip().upper().strip(".")
+    if word in {"T", "TRUE", "1", "YES", "Y"}:
+        return True
+    if word in {"F", "FALSE", "0", "NO", "N"}:
+        return False
+    raise ValueError(val)
 
 def safe_get_stress(atoms):
     """Safely fetch stress, returning zeros if unavailable."""
@@ -233,10 +239,11 @@ class VaspWriterObserver:
         open("OSZICAR", "w").close()
         open("OUTCAR", "w").close()
 
-        self._init_xdatcar()
+        open("XDATCAR", "w").close()
+        self.cell_written = None
 
-    def _init_xdatcar(self):
-        with open("XDATCAR", "w") as f:
+    def _write_cell(self):
+        with open("XDATCAR", "a") as f:
             f.write("System from vasp-grace\n")
             f.write("  1.00000000000000\n")
 
@@ -250,6 +257,12 @@ class VaspWriterObserver:
             f.write("  " + "  ".join([str(g[1]) for g in grouped]) + "\n")
 
     def _append_xdatcar(self):
+        # Like VASP, repeat the cell whenever it has changed
+        cell = self.atoms.cell.array.copy()
+        if self.cell_written is None or not np.array_equal(cell, self.cell_written):
+            self._write_cell()
+            self.cell_written = cell
+
         with open("XDATCAR", "a") as f:
             f.write(f"Direct configuration={self.step:8d}\n")
             scaled_positions = self.atoms.get_scaled_positions(wrap=False)
@@ -333,31 +346,27 @@ def parse_incar(filepath="INCAR"):
     if os.path.exists(filepath):
         with open(filepath, "r") as f:
             for line in f:
-                line = line.split("#")[0].split("!")[0].strip()
-                if "=" not in line:
-                    continue
+                line = line.split("#")[0].split("!")[0]
+                for part in line.split(";"):                # NSW = 100 ; ISIF = 2
+                    key, equals, val = part.partition("=")
+                    key, val = key.strip().upper(), val.strip()
+                    if not equals or key not in params:
+                        continue
 
-                key, val = [x.strip() for x in line.split("=", 1)]
-                key = key.upper()
-
-                if key not in params:
-                    continue
-
-                default = params[key]
-                try:
-                    if isinstance(default, bool):
-                        params[key] = parse_bool(val)
-                    elif isinstance(default, int):
-                        params[key] = int(val)
-                    elif isinstance(default, float):
-                        params[key] = float(val)
-                    elif default is None:
-                        params[key] = float(val)
-                    else:
-                        params[key] = val
-                except Exception:
-                    # Keep default on parse failure
-                    pass
+                    default = params[key]
+                    word = val.split()[0] if val else ""    # NSW = 100 steps
+                    try:
+                        if isinstance(default, bool):
+                            params[key] = parse_bool(word)
+                        elif isinstance(default, int):
+                            params[key] = int(word)
+                        elif isinstance(default, float) or default is None:
+                            params[key] = float(word)
+                        elif val:
+                            params[key] = val
+                    except ValueError:
+                        print(f"Warning: {filepath}: cannot read '{part.strip()}'. "
+                              f"Using {key} = {default}.")
 
     return params
 
@@ -576,17 +585,8 @@ def run_ase_phonons(atoms, incar):
     print(f"Using ASE Phonons with supercell = {(N, N, N)}")
     print("The supplied POSCAR is the unit cell; it is repeated to this supercell.\n")
 
-    ph = Phonons(
-        atoms,
-        load_calculator(incar["GRACE_MODEL"]),
-        supercell=(N, N, N),
-        delta=delta,
-        name="phonon",
-    )
-
     # Run displaced calculations and build force constants
-    ph.run()
-    ph.read(method="Frederiksen", symmetrize=3, acoustic=True, cutoff=None)
+    ph = ase_phonons(atoms, load_calculator(incar["GRACE_MODEL"]), (N, N, N), delta)
 
     # Check equilibrium forces in the phonon reference structure
     try:
@@ -784,8 +784,7 @@ def main():
 
         observer = VaspWriterObserver(atoms, is_md=True)
         md.attach(observer, interval=1)
-        observer()  # Write step 0
-        md.run(nsw)
+        md.run(nsw)         # ASE calls the observer for the starting point too
         print("MD successfully completed.")
 
     # ==========================================
@@ -808,8 +807,7 @@ def main():
 
         observer = VaspWriterObserver(atoms, is_md=False)
         optimizer.attach(observer, interval=1)
-        observer()  # Write step 0
-        optimizer.run(fmax=fmax, steps=nsw)
+        optimizer.run(fmax=fmax, steps=nsw)     # ASE calls the observer for the starting point too
         print("Optimization successfully completed.")
 
 
